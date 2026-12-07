@@ -1,0 +1,2759 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>AssembleRoster — Pixel Art Animation Preview</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0e14;
+      --panel: #131823;
+      --panel-border: #252e42;
+      --text: #e6ecf5;
+      --muted: #8f9bb3;
+      --accent: #4da3ff;
+      --ult: #ffb13c;
+      --danger-bg: #3b1016;
+      --danger-border: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      padding: 12px;
+    }
+
+    #startup-error-panel {
+      max-width: 780px;
+      margin: 24px auto;
+      padding: 18px;
+      background: var(--danger-bg);
+      border: 2px solid var(--danger-border);
+      border-radius: 10px;
+      color: #ffd7db;
+      white-space: pre-wrap;
+      line-height: 1.5;
+      font-weight: 600;
+    }
+
+    .layout {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: flex-start;
+      justify-content: center;
+    }
+
+    .stage-card {
+      background: #080a0f;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+
+    #assemble-canvas {
+      width: min(88vw, 360px);
+      height: auto;
+      aspect-ratio: 9 / 16;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border-radius: 6px;
+      background: #090b10;
+      display: block;
+    }
+
+    .debug-panel {
+      flex: 1 1 360px;
+      min-width: 300px;
+      max-width: 660px;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--panel-border);
+      padding-bottom: 8px;
+    }
+
+    .panel-title {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+    }
+
+    .fps-box {
+      background: #0d131f;
+      border: 1px solid var(--panel-border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-weight: 700;
+    }
+
+    .ult-summary {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px;
+      background: #0e131d;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+
+    .kv-label {
+      font-size: 10px;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+
+    .kv-val {
+      font-weight: 700;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .badge-ult {
+      background: rgba(255, 177, 60, 0.2);
+      color: var(--ult);
+      border: 1px solid rgba(255, 177, 60, 0.5);
+    }
+
+    .badge-muted {
+      background: rgba(143, 155, 179, 0.14);
+      color: var(--muted);
+      border: 1px solid rgba(143, 155, 179, 0.3);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 12px;
+      min-height: 36px;
+      border-radius: 6px;
+      border: 1px solid var(--panel-border);
+      background: #1b2232;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    button.primary {
+      background: #1d4ed8;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    button.active {
+      background: var(--accent);
+      border-color: #93c5fd;
+      color: #06101f;
+    }
+
+    .speed-group {
+      display: inline-flex;
+      gap: 4px;
+      margin-left: auto;
+    }
+
+    .roster-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid #1d2434;
+    }
+
+    th {
+      background: #0f1420;
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr.row-ult-active {
+      background: rgba(255, 177, 60, 0.13);
+    }
+
+    .col-idx {
+      width: 28px;
+      color: var(--muted);
+    }
+
+    .tier-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .tier-air {
+      background: rgba(96, 165, 250, 0.18);
+      color: #93c5fd;
+    }
+
+    .tier-back {
+      background: rgba(167, 139, 250, 0.18);
+      color: #c4b5fd;
+    }
+
+    .tier-front {
+      background: rgba(52, 211, 153, 0.18);
+      color: #6ee7b7;
+    }
+
+    code {
+      color: #dbeafe;
+    }
+  </style>
+</head>
+<body>
+  <div id="startup-error-panel" hidden></div>
+
+  <div id="app-shell" class="layout">
+    <section class="stage-card">
+      <canvas id="assemble-canvas" aria-label="AssembleRoster Pixel Art Animation"></canvas>
+    </section>
+
+    <aside class="debug-panel" aria-label="Debug Panel">
+      <div class="panel-header">
+        <div class="panel-title">DEBUG PANEL — ASSEMBLE ROSTER (13 FIGUR)</div>
+        <div class="fps-box">FPS: <span id="debug-fps">0</span></div>
+      </div>
+
+      <div class="ult-summary">
+        <div>
+          <div class="kv-label">Figur Ultimate</div>
+          <div class="kv-val" id="debug-ult-hero">-</div>
+        </div>
+        <div>
+          <div class="kv-label">Tipe Ultimate</div>
+          <div class="kv-val" id="debug-ult-kind">-</div>
+        </div>
+        <div>
+          <div class="kv-label">Status</div>
+          <div><span id="debug-ult-phase" class="badge badge-muted">-</span></div>
+        </div>
+        <div>
+          <div class="kv-label">Waktu Adegan</div>
+          <div class="kv-val" id="debug-time">0.00s</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-reload" class="primary" type="button">Reload</button>
+        <button id="btn-pause" type="button">Pause</button>
+        <div class="speed-group" role="group" aria-label="Kecepatan">
+          <button type="button" data-speed="0.25">0.25x</button>
+          <button type="button" data-speed="0.5">0.5x</button>
+          <button type="button" data-speed="1">1x</button>
+        </div>
+      </div>
+
+      <div class="roster-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Figur</th>
+              <th>Tier</th>
+              <th>Gerakan Aktif</th>
+            </tr>
+          </thead>
+          <tbody id="debug-roster-body"></tbody>
+        </table>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+/* Bundled from TypeScript sources via node:module stripTypeScriptTypes */
+(function () {
+"use strict";
+const HeroStyle = {
+    ARMOUR: 'ARMOUR',
+    HEAVY_ARMOUR: 'HEAVY_ARMOUR',
+    BLASTER: 'BLASTER',
+    WEAPON: 'WEAPON',
+    SOLDIER: 'SOLDIER',
+    LIGHTNING: 'LIGHTNING',
+    HEAVY: 'HEAVY',
+    BRUTE: 'BRUTE',
+    TREE: 'TREE',
+    MAGIC: 'MAGIC',
+    SORCERER: 'SORCERER',
+    HEX: 'HEX',
+    EMPATH: 'EMPATH',
+    BLADE: 'BLADE',
+    CLAW: 'CLAW',
+    RIDER: 'RIDER',
+    SHIELD: 'SHIELD',
+    WINGS: 'WINGS',
+    STINGER: 'STINGER',
+    COSMIC: 'COSMIC',
+    ARCHER: 'ARCHER',
+    ACROBAT: 'ACROBAT',
+    AGENT: 'AGENT',
+    SIZE_SHIFT: 'SIZE_SHIFT'
+};
+const ALL_HERO_STYLES = Object.values(HeroStyle);
+const HeroAnimState = {
+    IDLE: 'IDLE',
+    IDLE_ALERT: 'IDLE_ALERT',
+    WALK: 'WALK',
+    RUN: 'RUN',
+    DASH: 'DASH',
+    JUMP: 'JUMP',
+    LAND: 'LAND',
+    CROUCH: 'CROUCH',
+    GUARD: 'GUARD',
+    DODGE: 'DODGE',
+    ATTACK_LIGHT: 'ATTACK_LIGHT',
+    ATTACK_HEAVY: 'ATTACK_HEAVY',
+    ATTACK_SPIN: 'ATTACK_SPIN',
+    RANGED: 'RANGED',
+    CAST: 'CAST',
+    POWER_UP: 'POWER_UP',
+    AERIAL: 'AERIAL',
+    VICTORY: 'VICTORY',
+    KNOCKDOWN: 'KNOCKDOWN',
+    GETUP: 'GETUP'
+};
+const ALL_ANIM_STATES = Object.values(HeroAnimState);
+const ALLOWED_ROLE_CHARS = 'ODMLABCESs.';
+const ALLOWED_CHAR_SET = new Set(ALLOWED_ROLE_CHARS.split(''));
+function parseHexColor(hex) {
+    const clean = hex.trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+        throw new Error(`Invalid hex color: ${hex}`);
+    }
+    return {
+        r: parseInt(clean.slice(0, 2), 16),
+        g: parseInt(clean.slice(2, 4), 16),
+        b: parseInt(clean.slice(4, 6), 16)
+    };
+}
+function clampByte(n) {
+    return Math.max(0, Math.min(255, Math.round(n)));
+}
+function rgbToHex(r, g, b) {
+    const hr = clampByte(r).toString(16).padStart(2, '0');
+    const hg = clampByte(g).toString(16).padStart(2, '0');
+    const hb = clampByte(b).toString(16).padStart(2, '0');
+    return `#${hr}${hg}${hb}`;
+}
+function shadeHex(hex, factor) {
+    const { r, g, b } = parseHexColor(hex);
+    return rgbToHex(r * factor, g * factor, b * factor);
+}
+function hexWithAlpha(hex, alpha) {
+    const { r, g, b } = parseHexColor(hex);
+    const a = Math.max(0, Math.min(1, alpha));
+    return `rgba(${r}, ${g}, ${b}, ${a.toFixed(4)})`;
+}
+function buildRolePalette(hero) {
+    const skinLight = '#ECC2A1';
+    return {
+        O: shadeHex(hero.primary, 0.34),
+        D: shadeHex(hero.primary, 0.62),
+        M: shadeHex(hero.primary, 1.0),
+        L: shadeHex(hero.primary, 1.26),
+        A: shadeHex(hero.secondary, 1.0),
+        B: shadeHex(hero.secondary, 0.62),
+        C: shadeHex(hero.secondary, 1.26),
+        E: shadeHex(hero.energy, 1.0),
+        S: skinLight,
+        s: shadeHex(skinLight, 0.62)
+    };
+}
+const STYLE_PROFILES = {
+    ARMOUR: {
+        head: 'HELM_VISOR',
+        torso: 'ARMOUR',
+        back: 'JETPACK',
+        weapon: 'NONE'
+    },
+    HEAVY_ARMOUR: {
+        head: 'HELM_VISOR',
+        torso: 'ARMOUR',
+        back: 'JETPACK',
+        weapon: 'CANNON'
+    },
+    BLASTER: {
+        head: 'HELM_VISOR',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'RIFLE'
+    },
+    WEAPON: {
+        head: 'COWL_MASK',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'RIFLE'
+    },
+    SOLDIER: {
+        head: 'COWL_MASK',
+        torso: 'TACTICAL',
+        back: 'JETPACK',
+        weapon: 'RIFLE'
+    },
+    LIGHTNING: {
+        head: 'COSMIC_CREST',
+        torso: 'ARMOUR',
+        back: 'CAPE',
+        weapon: 'LANCE'
+    },
+    HEAVY: {
+        head: 'BRUTE_BROW',
+        torso: 'BRUTE',
+        back: 'NONE',
+        weapon: 'NONE'
+    },
+    BRUTE: {
+        head: 'BRUTE_BROW',
+        torso: 'BRUTE',
+        back: 'NONE',
+        weapon: 'NONE'
+    },
+    TREE: {
+        head: 'BRUTE_BROW',
+        torso: 'BRUTE',
+        back: 'NONE',
+        weapon: 'NONE'
+    },
+    MAGIC: {
+        head: 'MAGE_HAIR',
+        torso: 'MYSTIC',
+        back: 'CAPE',
+        weapon: 'ORB'
+    },
+    SORCERER: {
+        head: 'MAGE_HAIR',
+        torso: 'MYSTIC',
+        back: 'CAPE',
+        weapon: 'ORB'
+    },
+    HEX: {
+        head: 'MAGE_HAIR',
+        torso: 'MYSTIC',
+        back: 'CAPE',
+        weapon: 'ORB'
+    },
+    EMPATH: {
+        head: 'MAGE_HAIR',
+        torso: 'MYSTIC',
+        back: 'NONE',
+        weapon: 'ORB'
+    },
+    BLADE: {
+        head: 'COWL_MASK',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'CLAW'
+    },
+    CLAW: {
+        head: 'COWL_MASK',
+        torso: 'AGILE',
+        back: 'NONE',
+        weapon: 'CLAW'
+    },
+    RIDER: {
+        head: 'HELM_VISOR',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'CLAW'
+    },
+    SHIELD: {
+        head: 'SHIELD_CREST',
+        torso: 'ARMOUR',
+        back: 'NONE',
+        weapon: 'SHIELD'
+    },
+    WINGS: {
+        head: 'COWL_MASK',
+        torso: 'TACTICAL',
+        back: 'WINGS',
+        weapon: 'NONE'
+    },
+    STINGER: {
+        head: 'HELM_VISOR',
+        torso: 'AGILE',
+        back: 'STINGER',
+        weapon: 'NONE'
+    },
+    COSMIC: {
+        head: 'COSMIC_CREST',
+        torso: 'ARMOUR',
+        back: 'CAPE',
+        weapon: 'LANCE'
+    },
+    ARCHER: {
+        head: 'MAGE_HAIR',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'RIFLE'
+    },
+    ACROBAT: {
+        head: 'ACRO_LENS',
+        torso: 'AGILE',
+        back: 'NONE',
+        weapon: 'NONE'
+    },
+    AGENT: {
+        head: 'MAGE_HAIR',
+        torso: 'TACTICAL',
+        back: 'NONE',
+        weapon: 'RIFLE'
+    },
+    SIZE_SHIFT: {
+        head: 'HELM_VISOR',
+        torso: 'AGILE',
+        back: 'NONE',
+        weapon: 'NONE'
+    }
+};
+const HEAD_GRIDS = {
+    HELM_VISOR: [
+        '..OOOO..',
+        '.OLLLLO.',
+        '.OMAAAO.',
+        '.OEEEEO.',
+        '.ODMMDO.',
+        '..OOOO..'
+    ],
+    COWL_MASK: [
+        '.O....O.',
+        '.OOLLOO.',
+        '.OMMMMO.',
+        '.OMEEMO.',
+        '.ODSsDO.',
+        '..OOOO..'
+    ],
+    MAGE_HAIR: [
+        '.OCCCCO.',
+        'OCCCCCC.',
+        'OCSSSSO.',
+        '.OSEESO.',
+        '.ODSSDO.',
+        '..OOOO..'
+    ],
+    SHIELD_CREST: [
+        '..OAAO..',
+        '.OLLLLo.'.replace('o', 'O'),
+        '.OMMMMO.',
+        '.OMEEMO.',
+        '.OSSssO.',
+        '..OOOO..'
+    ],
+    BRUTE_BROW: [
+        '.OOOOOO.',
+        'OLLLLLLO',
+        'OMEMMEMO',
+        'OMMMMMMO',
+        'ODDDDDDO',
+        '.OOOOOO.'
+    ],
+    COSMIC_CREST: [
+        '..OCCO..',
+        '.OAAAAO.',
+        '.OLLLLO.',
+        '.OMEEEO.',
+        '.ODSSDO.',
+        '..OOOO..'
+    ],
+    ACRO_LENS: [
+        '..OOOO..',
+        '.OLLLLo.'.replace('o', 'O'),
+        '.OEEOEO.',
+        '.OMMMMO.',
+        '.ODDDDO.',
+        '..OOOO..'
+    ]
+};
+const TORSO_GRIDS = {
+    ARMOUR: [
+        '.OOOOOOOO.',
+        'OALLLLLLAO',
+        'OBMMEEMMBO',
+        '.OMMMMMMO.',
+        '.ODDDDDDO.',
+        '.OABBBBBO.',
+        '..OOOOOO..'
+    ],
+    MYSTIC: [
+        '..OOOOOO..',
+        '.OCLLLLCO.',
+        '.OBMEEMBO.',
+        '.OMMMMMMO.',
+        '.OCAAAACO.',
+        '.OBDDDDDO.',
+        '..OOOOOO..'
+    ],
+    TACTICAL: [
+        '..OOOOOO..',
+        '.OLLLLLLO.',
+        '.OBMEEMBO.',
+        '.OMMMMMMO.',
+        '.OABBBBBO.',
+        '.ODDDDDDO.',
+        '..OOOOOO..'
+    ],
+    AGILE: [
+        '..OOOOOO..',
+        '.OLLLLLLO.',
+        '.OMAAAAMO.',
+        '.OMMEEMMO.',
+        '.ODDDDDDO.',
+        '.OABBBBBO.',
+        '..OOOOOO..'
+    ],
+    BRUTE: [
+        'OOOOOOOOOO',
+        'OLLLLLLLLO',
+        'OMMMMMMMMO',
+        'OMDMMMMDMO',
+        'ODDDDDDDDO',
+        'OBBBBBBBBO',
+        '.OOOOOOOO.'
+    ]
+};
+const BACK_GRIDS = {
+    NONE: {
+        rest: Array(13).fill('..................'),
+        flared: Array(13).fill('..................')
+    },
+    WINGS: {
+        rest: [
+            'OO..............OO',
+            'OAO............OAO',
+            'OBAO..........OABO',
+            '.OBEO........OEBO.',
+            '..OBMO......OMBO..',
+            '..OOBMO....OMBOO..',
+            '...OBB......BBO...',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ],
+        flared: [
+            'OOO............OOO',
+            'OAAO..........OAAO',
+            'OBEEO........OEEBO',
+            'OBBMOO......OOMBBO',
+            '.OBMMO......OMMBO.',
+            '..OOBO......OBOO..',
+            '...OO........OO...',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ]
+    },
+    STINGER: {
+        rest: [
+            '..OO..........OO..',
+            '.OEEO........OEEO.',
+            '.OEEEO......OEEEO.',
+            '..OEO........OEO..',
+            '...OO..OOOO..OO...',
+            '.......OABO.......',
+            '.......OABO.......',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ],
+        flared: [
+            '.OOO..........OOO.',
+            'OEEEO........OEEEO',
+            'OEECEO......OCEEEO',
+            '.OEEO........OEEO.',
+            '..OO...OOOO...OO..',
+            '.......OEEO.......',
+            '.......OABO.......',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ]
+    },
+    CAPE: {
+        rest: [
+            '..................',
+            '...OOOOOOOOOOOO...',
+            '...OCCCCCCCCCCO...',
+            '..OBBBBBBBBBBBBO..',
+            '..OBBAAAAAAAAABO..',
+            '..OBBAAAAAAAAABO..',
+            '.OBBAAAAAAAAAAABO.',
+            '.OBBAAAAAAAAAAABO.',
+            '.OBBBBBBBBBBBBBBO.',
+            '..OOOOOOOOOOOOOO..',
+            '..................',
+            '..................',
+            '..................'
+        ],
+        flared: [
+            '..................',
+            '..OOOOOOOOOOOOOO..',
+            '.OCCCCCCCCCCCCCCO.',
+            'OBBBBBBBBBBBBBBBBO',
+            'OBBAAAAAAAAAAAAABO',
+            'OBBAAAAAAAAAAAAABO',
+            'OBBAAAAAAAAAAAAABO',
+            '.OBBBBBBBBBBBBBBO.',
+            '.OBCCCCCCCCCCCCBO.',
+            '..OOOOOOOOOOOOOO..',
+            '..................',
+            '..................',
+            '..................'
+        ]
+    },
+    JETPACK: {
+        rest: [
+            '..................',
+            '....OOOOOOOOOO....',
+            '...OABBBBBBBBAO...',
+            '...OAMMMMMMMMAO...',
+            '...OEEEEEEEEEEO...',
+            '....OOOOOOOOOO....',
+            '....OEO....OEO....',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ],
+        flared: [
+            '..................',
+            '....OOOOOOOOOO....',
+            '...OABBBBBBBBAO...',
+            '...OAMMMMMMMMAO...',
+            '...OEEEEEEEEEEO...',
+            '....OOOOOOOOOO....',
+            '...OEEO....OEEO...',
+            '....EE......EE....',
+            '....E........E....',
+            '..................',
+            '..................',
+            '..................',
+            '..................'
+        ]
+    }
+};
+const LEG_GRIDS = {
+    STAND: [
+        '..OO....OO..',
+        '..ODO..ODO..',
+        '..OMO..OMO..',
+        '..ODO..ODO..',
+        '..OBO..OBO..',
+        '.OAAO..OAAO.',
+        '.OOOO..OOOO.'
+    ],
+    ALERT: [
+        '.OO......OO.',
+        '.ODO....ODO.',
+        '.OMO....OMO.',
+        '.ODO....ODO.',
+        '.OBO....OBO.',
+        'OAAO....OAAO',
+        'OOOO....OOOO'
+    ],
+    WALK_A: [
+        '..OO...OO...',
+        '.ODO....ODO.',
+        '.OMO....OMO.',
+        'OBAO.....ODO',
+        'OOOO.....OBO',
+        '........OAAO',
+        '........OOOO'
+    ],
+    WALK_B: [
+        '...OO...OO..',
+        '.ODO....ODO.',
+        '.OMO....OMO.',
+        '.ODO.....OBO',
+        '.OBO....OAAO',
+        'OAAO....OOOO',
+        'OOOO........'
+    ],
+    RUN_A: [
+        'OO......OO..',
+        'ODO......ODO',
+        'OMO......OMO',
+        'OBO.....OBAO',
+        'OAAO....OOOO',
+        'OOOO........',
+        '............'
+    ],
+    RUN_B: [
+        '..OO......OO',
+        '.ODO.....ODO',
+        '.OMO.....OMO',
+        '.OBAO....OBO',
+        '.OOOO...OAAO',
+        '........OOOO',
+        '............'
+    ],
+    CROUCH: [
+        '.OOO....OOO.',
+        'ODDD....DDDO',
+        'OBBO....OBBO',
+        'OAAO....OAAO',
+        'OOOO....OOOO',
+        '............',
+        '............'
+    ],
+    JUMP: [
+        '.OO......OO.',
+        'ODO......ODO',
+        'OBO......OBO',
+        'OAAO....OAAO',
+        'OOOO....OOOO',
+        '............',
+        '............'
+    ],
+    HOVER_A: [
+        '...OO..OO...',
+        '...ODO.ODO..',
+        '...OMO.OMO..',
+        '....OBOOBO..',
+        '....OAAOAO..',
+        '.....OOOO...',
+        '............'
+    ],
+    HOVER_B: [
+        '...OO..OO...',
+        '...ODO.ODO..',
+        '...OBO.OMO..',
+        '....OAAOBO..',
+        '....OOOOAO..',
+        '........OO..',
+        '............'
+    ],
+    FALLEN: [
+        '............',
+        '............',
+        '............',
+        'OOOOOOOOOO..',
+        'ODMMBAAAABO.',
+        '.OOOOOOOOOO.',
+        '............'
+    ],
+    KNEEL: [
+        '..OO....OO..',
+        '..ODO..ODO..',
+        '..OBO..OMBO.',
+        '.OAAO..OAAO.',
+        '.OOOO..OOOO.',
+        '............',
+        '............'
+    ]
+};
+const ARM_GRIDS = {
+    RELAXED: [
+        '..OO..........OO..',
+        '.ODO..........ODO.',
+        '.OMO..........OMO.',
+        '.OBO..........OBO.',
+        '.OAO..........OAO.',
+        '..OO..........OO..',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    READY: [
+        '..OO..........OO..',
+        '.ODO..........ODO.',
+        '.OMO...........OMO',
+        '.OBO..........OBAO',
+        '.OAO..........OOOO',
+        '..OO..............',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    SWING_A: [
+        '..OO..........OO..',
+        '.ODO..........ODO.',
+        '.OMO..........OMO.',
+        '.OBO...........OAO',
+        '..OO............OO',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    SWING_B: [
+        '..OO..........OO..',
+        '.ODO..........ODO.',
+        'OMO...........OMO.',
+        'OAO...........OBO.',
+        'OO............OAO.',
+        '...............OO.',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    GUARD: [
+        '..OO.......OOOO...',
+        '.ODO......OAAAAO..',
+        '.OMO......OABBAO..',
+        '.OBO......OEEEEO..',
+        '..OO.......OOOO...',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    PUNCH: [
+        '..OO..........OOOO',
+        '.ODO..........OMMA',
+        '.OMO..........OEEE',
+        '.OBO..........OOOO',
+        '..OO..............',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    SLAM_UP: [
+        '..OO..........OO..',
+        '.OAO..........OAO.',
+        '.OMO..........OMO.',
+        '.ODO..........ODO.',
+        '..OO..........OO..',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    SLAM_DOWN: [
+        '..OO..............',
+        '.ODO..........OO..',
+        '.OMO..........ODO.',
+        '.OBO..........OMO.',
+        '..OO..........OAO.',
+        '..............OEEO',
+        '...............EE.',
+        '..................',
+        '..................'
+    ],
+    WIDE_SLASH: [
+        'OOOO..........OOOO',
+        'EEEO..........OEEE',
+        '.OMO..........OMO.',
+        '.ODO..........ODO.',
+        '..OO..........OO..',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    AIM: [
+        '..OO..............',
+        '.ODO..........OOOO',
+        '.OMO.........OAAEE',
+        '.OBO..........OOOO',
+        '..OO..............',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    CAST_UP: [
+        '.OEEO........OEEO.',
+        '.OAAO........OAAO.',
+        '..OMO........OMO..',
+        '..ODO........ODO..',
+        '...OO........OO...',
+        '..................',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    RAISE: [
+        '..............OEEO',
+        '..OO..........OAAO',
+        '.ODO..........OMO.',
+        '.OMO..........ODO.',
+        '.OBO...........OO.',
+        '..OO..............',
+        '..................',
+        '..................',
+        '..................'
+    ],
+    FALLEN: [
+        '..................',
+        '..................',
+        '..................',
+        '..................',
+        '.OOOO........OOOO.',
+        '.OMAO........OAMO.',
+        '.OOOO........OOOO.',
+        '..................',
+        '..................'
+    ]
+};
+const WEAPON_GRIDS = {
+    NONE: Array(8).fill('......'),
+    SHIELD: [
+        '.OOOO.',
+        'OACCC0'.replace('0', 'O'),
+        'OABBAO',
+        'OAEBAO',
+        'OABBAO',
+        '.OAAO.',
+        '..OO..',
+        '......'
+    ],
+    CLAW: [
+        '......',
+        '......',
+        '...EEE',
+        '..OEEE',
+        '...EEE',
+        '......',
+        '......',
+        '......'
+    ],
+    LANCE: [
+        '..EE..',
+        '..EA..',
+        '..AA..',
+        '..AA..',
+        '..BA..',
+        '..BA..',
+        '..OO..',
+        '......'
+    ],
+    RIFLE: [
+        '......',
+        '......',
+        'OOOOOO',
+        'OBBAAE',
+        '.OO...',
+        '......',
+        '......',
+        '......'
+    ],
+    ORB: [
+        '..EE..',
+        '.ECEE.',
+        '.EEEE.',
+        '..EE..',
+        '......',
+        '......',
+        '......',
+        '......'
+    ],
+    CANNON: [
+        'OOOO..',
+        'OAAEE.',
+        'OBBB..',
+        'OOOO..',
+        '......',
+        '......',
+        '......',
+        '......'
+    ]
+};
+const POSE_TABLE = {
+    IDLE: {
+        state: HeroAnimState.IDLE,
+        slotWeight: 1,
+        frameRate: 2.2,
+        frames: [
+            {
+                legs: 'STAND',
+                arms: 'RELAXED',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'STAND',
+                arms: 'RELAXED',
+                bodyDy: 1,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    IDLE_ALERT: {
+        state: HeroAnimState.IDLE_ALERT,
+        slotWeight: 1,
+        frameRate: 3.6,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: -1,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    WALK: {
+        state: HeroAnimState.WALK,
+        slotWeight: 1,
+        frameRate: 5.0,
+        frames: [
+            {
+                legs: 'WALK_A',
+                arms: 'SWING_A',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'STAND',
+                arms: 'RELAXED',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'WALK_B',
+                arms: 'SWING_B',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'STAND',
+                arms: 'RELAXED',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    RUN: {
+        state: HeroAnimState.RUN,
+        slotWeight: 1,
+        frameRate: 8.5,
+        frames: [
+            {
+                legs: 'RUN_A',
+                arms: 'SWING_A',
+                bodyDy: 0,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'JUMP',
+                arms: 'SWING_B',
+                bodyDy: -1,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'RUN_B',
+                arms: 'SWING_B',
+                bodyDy: 0,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    DASH: {
+        state: HeroAnimState.DASH,
+        slotWeight: 1,
+        frameRate: 9.0,
+        frames: [
+            {
+                legs: 'RUN_A',
+                arms: 'SWING_B',
+                bodyDy: 1,
+                leanX: 2,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'RUN_B',
+                arms: 'AIM',
+                bodyDy: 1,
+                leanX: 2,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    JUMP: {
+        state: HeroAnimState.JUMP,
+        slotWeight: 1,
+        frameRate: 4.5,
+        frames: [
+            {
+                legs: 'CROUCH',
+                arms: 'SWING_B',
+                bodyDy: 1,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'JUMP',
+                arms: 'RAISE',
+                bodyDy: -3,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'HOVER_A',
+                arms: 'CAST_UP',
+                bodyDy: -4,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    LAND: {
+        state: HeroAnimState.LAND,
+        slotWeight: 1,
+        frameRate: 4.0,
+        frames: [
+            {
+                legs: 'CROUCH',
+                arms: 'WIDE_SLASH',
+                bodyDy: 2,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    CROUCH: {
+        state: HeroAnimState.CROUCH,
+        slotWeight: 1,
+        frameRate: 2.5,
+        frames: [
+            {
+                legs: 'CROUCH',
+                arms: 'GUARD',
+                bodyDy: 3,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'CROUCH',
+                arms: 'READY',
+                bodyDy: 3,
+                leanX: 1,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    GUARD: {
+        state: HeroAnimState.GUARD,
+        slotWeight: 1,
+        frameRate: 3.0,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'GUARD',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'ALERT',
+                arms: 'GUARD',
+                bodyDy: 1,
+                leanX: -1,
+                flareBack: false,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    DODGE: {
+        state: HeroAnimState.DODGE,
+        slotWeight: 1,
+        frameRate: 6.0,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: 0,
+                leanX: -2,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'CROUCH',
+                arms: 'SWING_B',
+                bodyDy: 1,
+                leanX: -1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    ATTACK_LIGHT: {
+        state: HeroAnimState.ATTACK_LIGHT,
+        slotWeight: 1,
+        frameRate: 6.5,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'RUN_A',
+                arms: 'PUNCH',
+                bodyDy: 0,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'ALERT',
+                arms: 'READY',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    ATTACK_HEAVY: {
+        state: HeroAnimState.ATTACK_HEAVY,
+        slotWeight: 1,
+        frameRate: 5.5,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'SLAM_UP',
+                bodyDy: -1,
+                leanX: -1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'CROUCH',
+                arms: 'SLAM_DOWN',
+                bodyDy: 2,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'ALERT',
+                arms: 'SLAM_DOWN',
+                bodyDy: 1,
+                leanX: 1,
+                flareBack: false,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    ATTACK_SPIN: {
+        state: HeroAnimState.ATTACK_SPIN,
+        slotWeight: 1,
+        frameRate: 10.0,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'WIDE_SLASH',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'JUMP',
+                arms: 'WIDE_SLASH',
+                bodyDy: -2,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: true,
+                spark: true
+            },
+            {
+                legs: 'ALERT',
+                arms: 'WIDE_SLASH',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'HOVER_B',
+                arms: 'WIDE_SLASH',
+                bodyDy: -2,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: true,
+                spark: true
+            }
+        ]
+    },
+    RANGED: {
+        state: HeroAnimState.RANGED,
+        slotWeight: 1,
+        frameRate: 5.5,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'AIM',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'ALERT',
+                arms: 'AIM',
+                bodyDy: 0,
+                leanX: -1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    CAST: {
+        state: HeroAnimState.CAST,
+        slotWeight: 1,
+        frameRate: 5.0,
+        frames: [
+            {
+                legs: 'STAND',
+                arms: 'CAST_UP',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'STAND',
+                arms: 'CAST_UP',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    POWER_UP: {
+        state: HeroAnimState.POWER_UP,
+        slotWeight: 1,
+        frameRate: 6.0,
+        frames: [
+            {
+                legs: 'ALERT',
+                arms: 'CAST_UP',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'HOVER_A',
+                arms: 'RAISE',
+                bodyDy: -2,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    AERIAL: {
+        state: HeroAnimState.AERIAL,
+        slotWeight: 1,
+        frameRate: 4.5,
+        frames: [
+            {
+                legs: 'HOVER_A',
+                arms: 'READY',
+                bodyDy: -1,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'HOVER_B',
+                arms: 'SWING_A',
+                bodyDy: -2,
+                leanX: 1,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            }
+        ]
+    },
+    VICTORY: {
+        state: HeroAnimState.VICTORY,
+        slotWeight: 1,
+        frameRate: 3.0,
+        frames: [
+            {
+                legs: 'STAND',
+                arms: 'RAISE',
+                bodyDy: 0,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: true
+            },
+            {
+                legs: 'STAND',
+                arms: 'RAISE',
+                bodyDy: -1,
+                leanX: 0,
+                flareBack: true,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    KNOCKDOWN: {
+        state: HeroAnimState.KNOCKDOWN,
+        slotWeight: 1,
+        frameRate: 3.0,
+        frames: [
+            {
+                legs: 'FALLEN',
+                arms: 'FALLEN',
+                bodyDy: 5,
+                leanX: -1,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'FALLEN',
+                arms: 'FALLEN',
+                bodyDy: 5,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    },
+    GETUP: {
+        state: HeroAnimState.GETUP,
+        slotWeight: 1,
+        frameRate: 3.5,
+        frames: [
+            {
+                legs: 'KNEEL',
+                arms: 'FALLEN',
+                bodyDy: 3,
+                leanX: 0,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            },
+            {
+                legs: 'KNEEL',
+                arms: 'READY',
+                bodyDy: 2,
+                leanX: 1,
+                flareBack: false,
+                flipSpin: false,
+                spark: false
+            }
+        ]
+    }
+};
+function validateNamedGrid(component, grid, expectedWidth, expectedHeight, issues) {
+    if (grid.length !== expectedHeight) {
+        issues.push({
+            component,
+            reason: `tinggi grid ${grid.length}, harus ${expectedHeight}`
+        });
+        return;
+    }
+    grid.forEach((row, r)=>{
+        if (row.length !== expectedWidth) {
+            issues.push({
+                component: `${component}[row ${r}]`,
+                reason: `lebar baris ${row.length}, harus ${expectedWidth}`
+            });
+        }
+        for(let c = 0; c < row.length; c++){
+            const ch = row[c];
+            if (!ALLOWED_CHAR_SET.has(ch)) {
+                issues.push({
+                    component: `${component}[${r},${c}]`,
+                    reason: `karakter peran '${ch}' tidak valid (diizinkan: ${ALLOWED_ROLE_CHARS})`
+                });
+            }
+        }
+    });
+}
+function validateSpriteInfrastructure() {
+    const issues = [];
+    if (ALL_ANIM_STATES.length !== 20) {
+        issues.push({
+            component: 'HeroAnimState',
+            reason: `jumlah gerakan ${ALL_ANIM_STATES.length}, wajib tepat 20`
+        });
+    }
+    for (const state of ALL_ANIM_STATES){
+        const pose = POSE_TABLE[state];
+        if (!pose || pose.frames.length === 0) {
+            issues.push({
+                component: `POSE_TABLE.${state}`,
+                reason: 'pose atau frame kosong'
+            });
+        }
+    }
+    for (const style of ALL_HERO_STYLES){
+        const prof = STYLE_PROFILES[style];
+        if (!prof) {
+            issues.push({
+                component: `STYLE_PROFILES.${style}`,
+                reason: 'profil style belum didefinisikan'
+            });
+        }
+    }
+    Object.entries(HEAD_GRIDS).forEach(([k, g])=>validateNamedGrid(`HEAD_GRIDS.${k}`, g, 8, 6, issues));
+    Object.entries(TORSO_GRIDS).forEach(([k, g])=>validateNamedGrid(`TORSO_GRIDS.${k}`, g, 10, 7, issues));
+    Object.entries(BACK_GRIDS).forEach(([k, g])=>{
+        validateNamedGrid(`BACK_GRIDS.${k}.rest`, g.rest, 18, 13, issues);
+        validateNamedGrid(`BACK_GRIDS.${k}.flared`, g.flared, 18, 13, issues);
+    });
+    Object.entries(LEG_GRIDS).forEach(([k, g])=>validateNamedGrid(`LEG_GRIDS.${k}`, g, 12, 7, issues));
+    Object.entries(ARM_GRIDS).forEach(([k, g])=>validateNamedGrid(`ARM_GRIDS.${k}`, g, 18, 9, issues));
+    Object.entries(WEAPON_GRIDS).forEach(([k, g])=>validateNamedGrid(`WEAPON_GRIDS.${k}`, g, 6, 8, issues));
+    return issues;
+}
+function spriteHash(a, b) {
+    let h = Math.imul(a | 0, 0x27d4eb2d) ^ (b | 0) + (0x9e3779b9 | 0) | 0;
+    h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d);
+    h = Math.imul(h ^ h >>> 12, 0x297a2d39);
+    h = h ^ h >>> 15;
+    return h & 0x7fffffff;
+}
+const MOVE_SLOT_SECONDS = 1.45;
+function randomMoveFor(index, style, timeSeconds) {
+    const styleOrdinal = ALL_HERO_STYLES.indexOf(style);
+    const slot = Math.floor(timeSeconds / MOVE_SLOT_SECONDS);
+    const localTime = Math.max(0, timeSeconds - slot * MOVE_SLOT_SECONDS);
+    const h = spriteHash(index * 41 + Math.max(0, styleOrdinal) * 17, slot);
+    const picked = ALL_ANIM_STATES[h % ALL_ANIM_STATES.length];
+    return {
+        state: picked,
+        localTime
+    };
+}
+function poseFor(state) {
+    return POSE_TABLE[state];
+}
+function frameIndexFor(pose, localTime) {
+    if (pose.frames.length <= 1) return 0;
+    const idx = Math.floor(Math.max(0, localTime) * pose.frameRate);
+    return idx % pose.frames.length;
+}
+const SPRITE_W = 18;
+const SPRITE_H = 21;
+function blitGrid(buffer, grid, destX, destY) {
+    for(let r = 0; r < grid.length; r++){
+        const ty = destY + r;
+        if (ty < 0 || ty >= SPRITE_H) continue;
+        const row = grid[r];
+        for(let c = 0; c < row.length; c++){
+            const ch = row[c];
+            if (ch === '.') continue;
+            const tx = destX + c;
+            if (tx < 0 || tx >= SPRITE_W) continue;
+            buffer[ty][tx] = ch;
+        }
+    }
+}
+function composeHeroMatrix(hero, move) {
+    const profile = STYLE_PROFILES[hero.style];
+    const pose = poseFor(move.state);
+    const frameIdx = frameIndexFor(pose, move.localTime);
+    const frame = pose.frames[frameIdx];
+    const buffer = Array.from({
+        length: SPRITE_H
+    }, ()=>Array(SPRITE_W).fill('.'));
+    const bx = frame.leanX;
+    const by = frame.bodyDy;
+    const backVariant = frame.flareBack ? BACK_GRIDS[profile.back].flared : BACK_GRIDS[profile.back].rest;
+    blitGrid(buffer, backVariant, Math.round(bx * 0.5), 3 + by);
+    const legY = frame.legs === 'FALLEN' ? 14 : 14 + Math.max(0, Math.min(2, by));
+    blitGrid(buffer, LEG_GRIDS[frame.legs], 3, legY);
+    blitGrid(buffer, TORSO_GRIDS[profile.torso], 4 + bx, 7 + by);
+    blitGrid(buffer, HEAD_GRIDS[profile.head], 5 + bx, 1 + by);
+    blitGrid(buffer, ARM_GRIDS[frame.arms], bx, 7 + by);
+    if (profile.weapon !== 'NONE' && frame.arms !== 'FALLEN') {
+        const wx = frame.arms === 'GUARD' ? 11 + bx : 12 + bx;
+        const wy = frame.arms === 'RAISE' || frame.arms === 'CAST_UP' ? 2 + by : 7 + by;
+        blitGrid(buffer, WEAPON_GRIDS[profile.weapon], wx, wy);
+    }
+    if (frame.spark) {
+        const sparkX = frame.arms === 'PUNCH' || frame.arms === 'AIM' ? 16 : 15;
+        const sparkY = frame.arms === 'RAISE' || frame.arms === 'CAST_UP' ? 1 : 9 + by;
+        if (sparkY >= 0 && sparkY < SPRITE_H && sparkX >= 0 && sparkX < SPRITE_W) {
+            buffer[sparkY][sparkX] = 'E';
+        }
+        if (sparkY + 1 >= 0 && sparkY + 1 < SPRITE_H && sparkX - 1 >= 0 && sparkX - 1 < SPRITE_W) {
+            if (buffer[sparkY + 1][sparkX - 1] === '.') {
+                buffer[sparkY + 1][sparkX - 1] = 'E';
+            }
+        }
+    }
+    return buffer;
+}
+function drawSpriteHero(ctx, hero, x, y, move, facingRight, alpha, backingScale) {
+    if (alpha <= 0.01) return;
+    const palette = buildRolePalette(hero);
+    const pose = poseFor(move.state);
+    const frame = pose.frames[frameIndexFor(pose, move.localTime)];
+    const matrix = composeHeroMatrix(hero, move);
+    const effectiveFacing = frame.flipSpin ? !facingRight : facingRight;
+    const cell = hero.scale;
+    const spriteWidthLogical = SPRITE_W * cell;
+    const spriteHeightLogical = SPRITE_H * cell;
+    const leftLogical = x - spriteWidthLogical * 0.5;
+    const topLogical = y - spriteHeightLogical;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    for(let row = 0; row < SPRITE_H; row++){
+        const line = matrix[row];
+        const py0 = Math.floor((topLogical + row * cell) * backingScale);
+        const py1 = Math.floor((topLogical + (row + 1) * cell) * backingScale);
+        const ph = Math.max(1, py1 - py0);
+        for(let col = 0; col < SPRITE_W; col++){
+            const ch = line[col];
+            if (ch === '.') continue;
+            const drawCol = effectiveFacing ? col : SPRITE_W - 1 - col;
+            const px0 = Math.floor((leftLogical + drawCol * cell) * backingScale);
+            const px1 = Math.floor((leftLogical + (drawCol + 1) * cell) * backingScale);
+            const pw = Math.max(1, px1 - px0);
+            ctx.fillStyle = palette[ch];
+            ctx.fillRect(px0, py0, pw, ph);
+        }
+    }
+    ctx.globalAlpha = prevAlpha;
+}
+
+const LOGICAL_WIDTH = 180;
+const LOGICAL_HEIGHT = 320;
+const BACKING_SCALE = 3;
+const Tier = {
+    AIR: 'AIR',
+    BACK: 'BACK',
+    FRONT: 'FRONT'
+};
+const ASSEMBLE_ROSTER = [
+    {
+        hero: {
+            name: 'Gale Runner',
+            primary: '#4C5A68',
+            secondary: '#D9E2EC',
+            energy: '#8FD4FF',
+            style: HeroStyle.WINGS,
+            scale: 0.95
+        },
+        x: 44,
+        y: 150,
+        tier: Tier.AIR,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Sigil',
+            primary: '#1F3550',
+            secondary: '#8E2F3A',
+            energy: '#FFB13C',
+            style: HeroStyle.MAGIC,
+            scale: 1.05
+        },
+        x: 92,
+        y: 142,
+        tier: Tier.AIR,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Lumen Weaver',
+            primary: '#CC3A3A',
+            secondary: '#2A5A8E',
+            energy: '#F2F8FF',
+            style: HeroStyle.ACROBAT,
+            scale: 0.88
+        },
+        x: 128,
+        y: 158,
+        tier: Tier.AIR,
+        facingRight: false
+    },
+    {
+        hero: {
+            name: 'Hornet',
+            primary: '#8C4A1E',
+            secondary: '#D9A431',
+            energy: '#FFE87A',
+            style: HeroStyle.STINGER,
+            scale: 0.82
+        },
+        x: 160,
+        y: 150,
+        tier: Tier.AIR,
+        facingRight: false
+    },
+    {
+        hero: {
+            name: 'Bulwark',
+            primary: '#3B434B',
+            secondary: '#7D868F',
+            energy: '#FF6A3C',
+            style: HeroStyle.HEAVY_ARMOUR,
+            scale: 1.14
+        },
+        x: 22,
+        y: 212,
+        tier: Tier.BACK,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Ember Hex',
+            primary: '#6E2342',
+            secondary: '#C94A7A',
+            energy: '#FF6FA8',
+            style: HeroStyle.HEX,
+            scale: 0.96
+        },
+        x: 52,
+        y: 212,
+        tier: Tier.BACK,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Nightshade',
+            primary: '#26222C',
+            secondary: '#8E3230',
+            energy: '#7FD4FF',
+            style: HeroStyle.AGENT,
+            scale: 0.94
+        },
+        x: 80,
+        y: 212,
+        tier: Tier.BACK,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Onyx Fang',
+            primary: '#17171E',
+            secondary: '#6B45A8',
+            energy: '#A978FF',
+            style: HeroStyle.CLAW,
+            scale: 0.98
+        },
+        x: 134,
+        y: 212,
+        tier: Tier.BACK,
+        facingRight: false
+    },
+    {
+        hero: {
+            name: 'Iron Warden',
+            primary: '#2B3138',
+            secondary: '#8A9199',
+            energy: '#6FA8DC',
+            style: HeroStyle.SOLDIER,
+            scale: 1.0
+        },
+        x: 162,
+        y: 212,
+        tier: Tier.BACK,
+        facingRight: false
+    },
+    {
+        hero: {
+            name: 'Bastion Vale',
+            primary: '#27518C',
+            secondary: '#D5DBE0',
+            energy: '#D23A3A',
+            style: HeroStyle.SHIELD,
+            scale: 1.02
+        },
+        x: 40,
+        y: 240,
+        tier: Tier.FRONT,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Forge Kestrel',
+            primary: '#8A3A28',
+            secondary: '#CB9A3A',
+            energy: '#8CF0E4',
+            style: HeroStyle.ARMOUR,
+            scale: 1.0
+        },
+        x: 72,
+        y: 240,
+        tier: Tier.FRONT,
+        facingRight: true
+    },
+    {
+        hero: {
+            name: 'Granite',
+            primary: '#3E7A3C',
+            secondary: '#473058',
+            energy: '#9BE870',
+            style: HeroStyle.HEAVY,
+            scale: 1.38
+        },
+        x: 106,
+        y: 242,
+        tier: Tier.FRONT,
+        facingRight: false
+    },
+    {
+        hero: {
+            name: 'Solar Lance',
+            primary: '#B83030',
+            secondary: '#D9A93C',
+            energy: '#FFE07A',
+            style: HeroStyle.COSMIC,
+            scale: 1.0
+        },
+        x: 142,
+        y: 240,
+        tier: Tier.FRONT,
+        facingRight: false
+    }
+];
+function verifyRosterLayout() {
+    const problems = [];
+    if (ASSEMBLE_ROSTER.length !== 13) {
+        problems.push({
+            slot: 'AssembleRoster',
+            reason: `jumlah figur ${ASSEMBLE_ROSTER.length}, wajib 13`
+        });
+    }
+    const airCount = ASSEMBLE_ROSTER.filter((s)=>s.tier === Tier.AIR).length;
+    const backCount = ASSEMBLE_ROSTER.filter((s)=>s.tier === Tier.BACK).length;
+    const frontCount = ASSEMBLE_ROSTER.filter((s)=>s.tier === Tier.FRONT).length;
+    if (airCount !== 4 || backCount !== 5 || frontCount !== 4) {
+        problems.push({
+            slot: 'TierCounts',
+            reason: `distribusi tier AIR=${airCount}/BACK=${backCount}/FRONT=${frontCount}, wajib 4/5/4`
+        });
+    }
+    for (const slot of ASSEMBLE_ROSTER){
+        const halfWidth = 7 * slot.hero.scale;
+        const height = 21 * slot.hero.scale;
+        if (slot.x - halfWidth < 10) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'menabrak letterbox kiri'
+            });
+        }
+        if (slot.x + halfWidth > 170) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'menabrak letterbox kanan'
+            });
+        }
+        if (slot.y - height < 26) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'kepala masuk letterbox atas'
+            });
+        }
+        if (slot.y > 296) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'kaki masuk letterbox bawah'
+            });
+        }
+        if (slot.tier === Tier.AIR && slot.y > 190) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'tier AIR tapi berada di bawah garis tanah'
+            });
+        }
+        if (slot.tier !== Tier.AIR && slot.y < 195) {
+            problems.push({
+                slot: slot.hero.name,
+                reason: 'tier darat tapi berada di atas garis tanah'
+            });
+        }
+    }
+    for (const tier of [
+        Tier.AIR,
+        Tier.BACK,
+        Tier.FRONT
+    ]){
+        const row = ASSEMBLE_ROSTER.filter((s)=>s.tier === tier).sort((a, b)=>a.x - b.x);
+        for(let i = 0; i < row.length - 1; i++){
+            const a = row[i];
+            const b = row[i + 1];
+            const needed = 7 * a.hero.scale + 7 * b.hero.scale + 3;
+            const dist = b.x - a.x;
+            if (dist < needed) {
+                problems.push({
+                    slot: `${a.hero.name} / ${b.hero.name}`,
+                    reason: `jarak ${dist.toFixed(1)} px, minimal ${needed.toFixed(1)} px`
+                });
+            }
+        }
+    }
+    return problems;
+}
+function verifyUltimateCoverage(samples = 4000) {
+    const seen = new Array(ASSEMBLE_ROSTER.length).fill(false);
+    let state = 20261206;
+    for(let i = 0; i < samples; i++){
+        state = Math.imul(state, 1664525) + 1013904223 >>> 0;
+        const idx = state % ASSEMBLE_ROSTER.length;
+        seen[idx] = true;
+    }
+    const missing = [];
+    for(let i = 0; i < ASSEMBLE_ROSTER.length; i++){
+        if (!seen[i]) {
+            missing.push({
+                slot: ASSEMBLE_ROSTER[i].hero.name,
+                reason: `tidak pernah terpilih dalam ${samples} undian`
+            });
+        }
+    }
+    return missing;
+}
+function runStartupGate() {
+    const spriteIssues = validateSpriteInfrastructure();
+    const layoutProblems = verifyRosterLayout();
+    const coverageProblems = verifyUltimateCoverage();
+    for (const style of ALL_HERO_STYLES){
+        if (!ultKindForStyle(style)) {
+            spriteIssues.push({
+                component: `UltKind.${style}`,
+                reason: 'tidak ada pemetaan UltKind'
+            });
+        }
+    }
+    const ok = spriteIssues.length === 0 && layoutProblems.length === 0 && coverageProblems.length === 0;
+    return {
+        ok,
+        spriteIssues,
+        layoutProblems,
+        coverageProblems
+    };
+}
+const GROUND_ONLY_STATES = new Set([
+    HeroAnimState.WALK,
+    HeroAnimState.RUN,
+    HeroAnimState.DASH,
+    HeroAnimState.CROUCH,
+    HeroAnimState.KNOCKDOWN,
+    HeroAnimState.GETUP,
+    HeroAnimState.LAND,
+    HeroAnimState.JUMP
+]);
+const AIR_FALLBACK_STATES = [
+    HeroAnimState.AERIAL,
+    HeroAnimState.RANGED,
+    HeroAnimState.POWER_UP,
+    HeroAnimState.ATTACK_LIGHT,
+    HeroAnimState.IDLE_ALERT,
+    HeroAnimState.DODGE
+];
+function rosterMoveFor(index, slot, timeSeconds) {
+    const base = randomMoveFor(index, slot.hero.style, timeSeconds);
+    if (slot.tier !== Tier.AIR) return base;
+    if (!GROUND_ONLY_STATES.has(base.state)) return base;
+    const bucket = Math.floor(timeSeconds * 0.7) + index * 13;
+    const pickIdx = (bucket % AIR_FALLBACK_STATES.length + AIR_FALLBACK_STATES.length) % AIR_FALLBACK_STATES.length;
+    return {
+        state: AIR_FALLBACK_STATES[pickIdx],
+        localTime: base.localTime
+    };
+}
+function selectReloadUltimate() {
+    const slotIndex = Math.floor(Math.random() * ASSEMBLE_ROSTER.length);
+    return {
+        slotIndex
+    };
+}
+const UltKind = {
+    BEAM: 'BEAM',
+    STORM: 'STORM',
+    QUAKE: 'QUAKE',
+    RUNE: 'RUNE',
+    SWARM: 'SWARM',
+    SLASH: 'SLASH',
+    SKYFALL: 'SKYFALL',
+    PULSE: 'PULSE'
+};
+function ultKindForStyle(style) {
+    switch(style){
+        case HeroStyle.ARMOUR:
+        case HeroStyle.HEAVY_ARMOUR:
+        case HeroStyle.BLASTER:
+        case HeroStyle.WEAPON:
+        case HeroStyle.SOLDIER:
+            return UltKind.BEAM;
+        case HeroStyle.LIGHTNING:
+            return UltKind.STORM;
+        case HeroStyle.HEAVY:
+        case HeroStyle.BRUTE:
+        case HeroStyle.TREE:
+            return UltKind.QUAKE;
+        case HeroStyle.MAGIC:
+        case HeroStyle.SORCERER:
+            return UltKind.RUNE;
+        case HeroStyle.HEX:
+        case HeroStyle.EMPATH:
+            return UltKind.SWARM;
+        case HeroStyle.BLADE:
+        case HeroStyle.CLAW:
+        case HeroStyle.RIDER:
+        case HeroStyle.SHIELD:
+            return UltKind.SLASH;
+        case HeroStyle.WINGS:
+        case HeroStyle.STINGER:
+        case HeroStyle.COSMIC:
+        case HeroStyle.ARCHER:
+            return UltKind.SKYFALL;
+        case HeroStyle.ACROBAT:
+        case HeroStyle.AGENT:
+        case HeroStyle.SIZE_SHIFT:
+            return UltKind.PULSE;
+    }
+}
+function ultHeroAnimState(kind) {
+    switch(kind){
+        case UltKind.BEAM:
+            return HeroAnimState.RANGED;
+        case UltKind.STORM:
+        case UltKind.RUNE:
+        case UltKind.SWARM:
+            return HeroAnimState.POWER_UP;
+        case UltKind.QUAKE:
+            return HeroAnimState.ATTACK_HEAVY;
+        case UltKind.SLASH:
+        case UltKind.PULSE:
+            return HeroAnimState.ATTACK_SPIN;
+        case UltKind.SKYFALL:
+            return HeroAnimState.AERIAL;
+    }
+}
+function getFormationFrameSnapshot(sceneTime, ultimate) {
+    const ultIndex = ultimate.slotIndex;
+    const ultSlot = ASSEMBLE_ROSTER[ultIndex];
+    const ultKind = ultKindForStyle(ultSlot.hero.style);
+    const ultActiveWindow = sceneTime >= 1.15 && sceneTime <= 6.8;
+    const ultLocal = sceneTime - 1.15;
+    const ultAlpha = ultActiveWindow ? Math.max(0, Math.min(1, uSmooth(0, 0.6, ultLocal) * (1 - uSmooth(5.0, 5.65, ultLocal)))) : 0;
+    const heroStates = ASSEMBLE_ROSTER.map((slot, index)=>{
+        const isUlt = index === ultIndex && ultAlpha > 0.01;
+        const move = isUlt ? {
+            state: ultHeroAnimState(ultKind),
+            localTime: ultLocal
+        } : rosterMoveFor(index, slot, sceneTime + index * 0.41);
+        return {
+            index,
+            name: slot.hero.name,
+            tier: slot.tier,
+            style: slot.hero.style,
+            ultKind: ultKindForStyle(slot.hero.style),
+            move: move.state,
+            isUltActive: isUlt
+        };
+    });
+    return {
+        ultHeroName: ultSlot.hero.name,
+        ultStyle: ultSlot.hero.style,
+        ultKind,
+        ultActive: ultAlpha > 0.01,
+        ultAlpha,
+        heroStates
+    };
+}
+function drawAssembleFormation(ctx, sceneTime, ultimate, transparentOverlay = false) {
+    ctx.imageSmoothingEnabled = false;
+    if (transparentOverlay) {
+        ctx.clearRect(0, 0, LOGICAL_WIDTH * BACKING_SCALE, LOGICAL_HEIGHT * BACKING_SCALE);
+    } else {
+        drawStageBackdrop(ctx, sceneTime);
+    }
+    drawStoneArch(ctx, sceneTime);
+    const ultIndex = ultimate.slotIndex;
+    const ultSlot = ASSEMBLE_ROSTER[ultIndex];
+    const ultKind = ultKindForStyle(ultSlot.hero.style);
+    const ultActiveWindow = sceneTime >= 1.15 && sceneTime <= 6.8;
+    const ultLocal = sceneTime - 1.15;
+    const ultAlpha = ultActiveWindow ? Math.max(0, Math.min(1, uSmooth(0, 0.6, ultLocal) * (1 - uSmooth(5.0, 5.65, ultLocal)))) : 0;
+    if (ultAlpha > 0.01) {
+        const pulse = 0.65 + Math.abs(Math.sin(ultLocal * 4.2)) * 0.35;
+        drawScreenCircle(ctx, ultSlot.x, ultSlot.y - 10, 66 + Math.sin(ultLocal * 2) * 5, hexWithAlpha(ultSlot.hero.energy, 0.14 * ultAlpha * pulse));
+    }
+    for (const slot of ASSEMBLE_ROSTER){
+        drawCastShadow(ctx, slot, sceneTime);
+    }
+    const ordered = ASSEMBLE_ROSTER.map((slot, index)=>({
+            index,
+            slot
+        })).sort((a, b)=>a.slot.y - b.slot.y);
+    const snapshotByIndex = new Array(ASSEMBLE_ROSTER.length);
+    for (const { index, slot } of ordered){
+        const entry = uSmooth(index * 0.09, 0.55 + index * 0.09, sceneTime);
+        const isUlt = index === ultIndex && ultAlpha > 0.01;
+        const move = isUlt ? {
+            state: ultHeroAnimState(ultKind),
+            localTime: ultLocal
+        } : rosterMoveFor(index, slot, sceneTime + index * 0.41);
+        snapshotByIndex[index] = {
+            index,
+            name: slot.hero.name,
+            tier: slot.tier,
+            style: slot.hero.style,
+            ultKind: ultKindForStyle(slot.hero.style),
+            move: move.state,
+            isUltActive: isUlt
+        };
+        if (entry <= 0.01) continue;
+        const bob = slot.tier === Tier.AIR ? Math.sin(sceneTime * 1.1 + index * 1.7) * 1.6 : 0;
+        drawSpriteHero(ctx, slot.hero, slot.x, slot.y + bob, move, slot.facingRight, entry, BACKING_SCALE);
+    }
+    if (ultAlpha > 0.01) {
+        drawUltimateEffect(ctx, ultKind, ultSlot.hero, ultSlot.x, ultSlot.y, ultSlot.facingRight, ultLocal, ultAlpha);
+    }
+    if (!transparentOverlay) {
+        uPixel(ctx, 0, 0, LOGICAL_WIDTH, 26, '#090B10');
+        uPixel(ctx, 0, 296, LOGICAL_WIDTH, LOGICAL_HEIGHT - 296, '#090B10');
+        uPixel(ctx, 0, 26, 10, 270, 'rgba(9, 11, 16, 0.72)');
+        uPixel(ctx, 170, 26, 10, 270, 'rgba(9, 11, 16, 0.72)');
+    }
+    return {
+        ultHeroName: ultSlot.hero.name,
+        ultStyle: ultSlot.hero.style,
+        ultKind,
+        ultActive: ultAlpha > 0.01,
+        ultAlpha,
+        heroStates: snapshotByIndex
+    };
+}
+function drawStageBackdrop(ctx, t) {
+    uPixel(ctx, 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, '#0E121B');
+    uPixel(ctx, 10, 26, 160, 62, '#131826');
+    uPixel(ctx, 10, 88, 160, 52, '#171E2E');
+    uPixel(ctx, 10, 140, 160, 48, '#1B2232');
+    for(let i = 0; i < 18; i++){
+        const sx = 14 + Math.floor(uRand(i, 1) * 152);
+        const sy = 32 + Math.floor(uRand(i, 2) * 116);
+        const twinkle = 0.2 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.4 + i * 2.1));
+        uPixel(ctx, sx, sy, 1, 1, `rgba(190, 212, 245, ${twinkle.toFixed(3)})`);
+    }
+    uPixel(ctx, 10, 188, 160, 108, '#1A1D24');
+    uPixel(ctx, 10, 188, 160, 2, '#2B313B');
+    uPixel(ctx, 10, 224, 160, 72, '#161920');
+    for(let i = 0; i < 14; i++){
+        const gx = 16 + Math.floor(uRand(i, 7) * 144);
+        const gy = 194 + Math.floor(uRand(i, 8) * 92);
+        const gw = 4 + Math.floor(uRand(i, 9) * 8);
+        uPixel(ctx, gx, gy, gw, 1, 'rgba(46, 51, 61, 0.55)');
+    }
+}
+function drawCastShadow(ctx, slot, t) {
+    const groundY = slot.tier === Tier.AIR ? 228 : slot.y + 3;
+    const lift = Math.max(0, groundY - slot.y);
+    const shrink = Math.max(0.35, Math.min(1, 1 - lift / 150));
+    const fade = Math.max(0.07, 0.34 - lift / 420);
+    const sway = slot.tier === Tier.AIR ? Math.sin(t * 1.1) * 1.4 : 0;
+    const w = 15 * slot.hero.scale * shrink;
+    const h = 3.2 * slot.hero.scale * shrink;
+    uPixel(ctx, slot.x - w / 2 + 3 + sway, groundY, w, h, `rgba(0, 0, 0, ${fade.toFixed(4)})`);
+    uPixel(ctx, slot.x - w / 2 + 6 + sway, groundY + h, w * 0.7, h * 0.6, `rgba(0, 0, 0, ${(fade * 0.55).toFixed(4)})`);
+}
+function drawStoneArch(ctx, t) {
+    const stone = '#2E3238';
+    const stoneDark = '#23262B';
+    uPixel(ctx, 34, 96, 16, 112, stone);
+    uPixel(ctx, 34, 96, 5, 112, stoneDark);
+    uPixel(ctx, 130, 96, 16, 112, stone);
+    uPixel(ctx, 141, 96, 5, 112, stoneDark);
+    for(let i = 0; i < 26; i++){
+        const a = Math.PI * (i / 25);
+        const x = 90 - Math.cos(a) * 48;
+        const y = 100 - Math.sin(a) * 34;
+        const broken = i >= 11 && i <= 13;
+        if (!broken) {
+            uPixel(ctx, x - 4, y - 4, 9, 9, i % 3 === 0 ? stoneDark : stone);
+        }
+    }
+    for(let i = 0; i < 4; i++){
+        const cycle = (t * 0.09 + i * 0.27) % 1;
+        const alpha = Math.max(0, (1 - cycle) * 0.5);
+        uPixel(ctx, 86 + i * 3, 104 + cycle * 96, 2, 2, hexWithAlpha(stone, alpha));
+    }
+}
+function drawUltimateEffect(ctx, kind, hero, cx, cy, facingRight, t, alpha) {
+    const dir = facingRight ? 1 : -1;
+    switch(kind){
+        case UltKind.BEAM:
+            {
+                const charge = uSmooth(0, 0.85, t);
+                const fire = uSmooth(0.85, 1.15, t) * (1 - uSmooth(4.6, 5.3, t));
+                drawScreenCircle(ctx, cx + dir * 10, cy - 11, 7 + charge * 9, hexWithAlpha(hero.energy, charge * alpha * 0.55));
+                if (fire > 0) {
+                    const shake = Math.sin(t * 46) * 1.2;
+                    const len = 86;
+                    const x0 = dir > 0 ? cx + 12 : cx - 12 - len;
+                    uPixel(ctx, x0, cy - 12 + shake, len, 5, hexWithAlpha(hero.energy, fire * alpha));
+                    uPixel(ctx, x0, cy - 10.5 + shake, len, 2, hexWithAlpha('#FFFFFF', fire * alpha * 0.9));
+                    for(let i = 0; i < 20; i++){
+                        uPixel(ctx, x0 + i * 4.3, cy - 10 + Math.sin(t * 11 + i) * 7, 2, 2, hexWithAlpha(hero.energy, fire * alpha * (0.3 + uRand(i, 9) * 0.45)));
+                    }
+                }
+                break;
+            }
+        case UltKind.STORM:
+            {
+                const s = uSmooth(0.3, 0.85, t) * (1 - uSmooth(4.8, 5.4, t)) * alpha;
+                for(let bolt = 0; bolt < 7; bolt++){
+                    let bx = 20 + bolt * 23 + Math.sin(t * 3 + bolt) * 8;
+                    let by = 32;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.moveTo(bx * BACKING_SCALE, by * BACKING_SCALE);
+                    for(let seg = 0; seg < 10; seg++){
+                        bx += Math.sin(t * 12 + bolt * 2 + seg) * 5;
+                        by += 18;
+                        ctx.lineTo(bx * BACKING_SCALE, by * BACKING_SCALE);
+                    }
+                    ctx.strokeStyle = bolt % 2 === 0 ? hexWithAlpha(hero.energy, s) : hexWithAlpha('#FFFFFF', s * 0.7);
+                    ctx.lineWidth = (bolt % 2 === 0 ? 1.4 : 0.7) * BACKING_SCALE;
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                drawScreenCircle(ctx, cx, cy, 46, hexWithAlpha(hero.energy, 0.24 * s));
+                break;
+            }
+        case UltKind.QUAKE:
+            {
+                const s = uSmooth(0.35, 0.8, t) * (1 - uSmooth(3.8, 5.2, t)) * alpha;
+                for(let ring = 0; ring < 5; ring++){
+                    drawStrokeCircle(ctx, cx, cy, 10 + ring * 15 + t * 8, hexWithAlpha(hero.energy, s * Math.max(0.04, 0.32 - ring * 0.045)), 1.2);
+                }
+                for(let i = 0; i < 24; i++){
+                    const side = i % 2 === 0 ? -1 : 1;
+                    uPixel(ctx, cx + side * (10 + i * 3.1), cy + 3 + Math.sin(i * 0.7) * 2, 3, 2 + uRand(i, 3) * 4, hexWithAlpha('#8C7558', s * 0.75));
+                }
+                break;
+            }
+        case UltKind.RUNE:
+            {
+                const s = uSmooth(0, 0.7, t) * (1 - uSmooth(4.6, 5.4, t)) * alpha;
+                for(let ring = 0; ring < 3; ring++){
+                    const r = 16 + ring * 13 + Math.sin(t * 2.4 + ring) * 2;
+                    drawStrokeCircle(ctx, cx, cy, r, hexWithAlpha(hero.energy, s * (0.7 - ring * 0.14)), 1.1);
+                    for(let i = 0; i < 12; i++){
+                        const a = i * Math.PI / 6 + t * (1 + ring * 0.35);
+                        uPixel(ctx, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.5, 1.5, hexWithAlpha(hero.energy, s));
+                    }
+                }
+                break;
+            }
+        case UltKind.SWARM:
+            {
+                const s = uSmooth(0.2, 0.9, t) * (1 - uSmooth(4.8, 5.4, t)) * alpha;
+                for(let i = 0; i < 34; i++){
+                    const a = i * Math.PI / 17 + t * 2.2;
+                    const r = 12 + i % 8 * 7 + Math.sin(t * 5 + i) * 4;
+                    uPixel(ctx, cx + Math.cos(a) * r, cy - 6 + Math.sin(a) * r * 0.72, 2, 2, hexWithAlpha(hero.energy, s * (0.35 + uRand(i, 5) * 0.55)));
+                }
+                drawScreenCircle(ctx, cx, cy, 54, hexWithAlpha(hero.energy, s * 0.17));
+                break;
+            }
+        case UltKind.SLASH:
+            {
+                const s = uSmooth(0.15, 0.65, t) * (1 - uSmooth(3.8, 5.0, t)) * alpha;
+                for(let i = 0; i < 5; i++){
+                    const y = cy - 34 + i * 14 + Math.sin(t * 7 + i) * 4;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.moveTo((cx - 52) * BACKING_SCALE, y * BACKING_SCALE);
+                    for(let seg = 1; seg <= 8; seg++){
+                        const f = seg / 8;
+                        ctx.lineTo((cx - 52 + f * 108) * BACKING_SCALE, (y - Math.sin(f * Math.PI) * 23) * BACKING_SCALE);
+                    }
+                    ctx.strokeStyle = i % 2 === 0 ? hexWithAlpha(hero.energy, s) : hexWithAlpha('#FFFFFF', s * 0.55);
+                    ctx.lineWidth = 1.3 * BACKING_SCALE;
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                break;
+            }
+        case UltKind.SKYFALL:
+            {
+                const s = uSmooth(0.25, 0.85, t) * (1 - uSmooth(4.7, 5.4, t)) * alpha;
+                for(let i = 0; i < 16; i++){
+                    const x = 18 + i * 9.6;
+                    const y = 68 + Math.sin(t * 3 + i) * 15;
+                    const trail = i / 16;
+                    drawScreenCircle(ctx, x, y, 2 + (1 - trail) * 4, hexWithAlpha(hero.energy, s * (1 - trail) * 0.72));
+                    uPixel(ctx, x - 1, y + 3, 2, 32 + Math.sin(t * 4 + i) * 8, hexWithAlpha(hero.energy, s * 0.26));
+                }
+                break;
+            }
+        case UltKind.PULSE:
+            {
+                const s = uSmooth(0.1, 0.8, t) * (1 - uSmooth(4.4, 5.2, t)) * alpha;
+                for(let ring = 0; ring < 7; ring++){
+                    drawStrokeCircle(ctx, cx, cy, 8 + ring * 12 + Math.sin(t * 3 + ring) * 2, hexWithAlpha(hero.energy, s * (0.32 - ring * 0.025)), 1.0);
+                }
+                for(let i = 0; i < 18; i++){
+                    const a = i * Math.PI / 9 + t * 1.3;
+                    const r = 20 + uRand(i, 14) * 54;
+                    uPixel(ctx, cx + Math.cos(a) * r, cy - 6 + Math.sin(a) * r * 0.58, 1.5, 1.5, hexWithAlpha(hero.energy, s * 0.72));
+                }
+                break;
+            }
+    }
+}
+function uSmooth(edge0, edge1, v) {
+    if (edge0 === edge1) return v < edge0 ? 0 : 1;
+    const x = Math.max(0, Math.min(1, (v - edge0) / (edge1 - edge0)));
+    return x * x * (3 - 2 * x);
+}
+function uHash(a, b) {
+    let h = Math.imul(a | 0, 0x27d4eb2d) ^ (b | 0) + (0x9e3779b9 | 0) | 0;
+    h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d);
+    h = Math.imul(h ^ h >>> 12, 0x297a2d39);
+    h = h ^ h >>> 15;
+    return h & 0x7fffffff;
+}
+function uRand(a, b) {
+    return uHash(a, b) / 0x7fffffff;
+}
+function uPixel(ctx, x, y, width, height, color) {
+    const px = Math.floor(x) * BACKING_SCALE;
+    const py = Math.floor(y) * BACKING_SCALE;
+    const pw = Math.max(1, Math.floor(Math.abs(width))) * BACKING_SCALE;
+    const ph = Math.max(1, Math.floor(Math.abs(height))) * BACKING_SCALE;
+    ctx.fillStyle = color;
+    ctx.fillRect(px, py, pw, ph);
+}
+function drawScreenCircle(ctx, cx, cy, radius, color) {
+    if (radius <= 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx * BACKING_SCALE, cy * BACKING_SCALE, radius * BACKING_SCALE, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+function drawStrokeCircle(ctx, cx, cy, radius, color, lineWidth) {
+    if (radius <= 0) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth * BACKING_SCALE;
+    ctx.beginPath();
+    ctx.arc(cx * BACKING_SCALE, cy * BACKING_SCALE, radius * BACKING_SCALE, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+}
+
+
+function boot() {
+    const errorBox = document.getElementById('startup-error-panel');
+    const appShell = document.getElementById('app-shell');
+    const canvas = document.getElementById('assemble-canvas');
+    const gate = runStartupGate();
+    if (!gate.ok) {
+        const lines = [];
+        for (const issue of gate.spriteIssues){
+            lines.push(`[SPRITE] ${issue.component}: ${issue.reason}`);
+        }
+        for (const issue of gate.layoutProblems){
+            lines.push(`[LAYOUT] ${issue.slot}: ${issue.reason}`);
+        }
+        for (const issue of gate.coverageProblems){
+            lines.push(`[COVERAGE] ${issue.slot}: ${issue.reason}`);
+        }
+        if (errorBox) {
+            errorBox.hidden = false;
+            errorBox.textContent = 'VALIDASI STARTUP GAGAL — EKSEKUSI DIHENTIKAN:\n\n' + lines.join('\n');
+        }
+        if (appShell) {
+            appShell.hidden = true;
+        }
+        return;
+    }
+    if (!canvas) {
+        if (errorBox) {
+            errorBox.hidden = false;
+            errorBox.textContent = 'Canvas #assemble-canvas tidak ditemukan.';
+        }
+        return;
+    }
+    canvas.width = LOGICAL_WIDTH * BACKING_SCALE;
+    canvas.height = LOGICAL_HEIGHT * BACKING_SCALE;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        if (errorBox) {
+            errorBox.hidden = false;
+            errorBox.textContent = 'Canvas 2D context tidak tersedia.';
+        }
+        return;
+    }
+    let currentUltimate = selectReloadUltimate();
+    let sceneTime = 0;
+    let speed = 1;
+    let paused = false;
+    const ultHeroEl = document.getElementById('debug-ult-hero');
+    const ultKindEl = document.getElementById('debug-ult-kind');
+    const ultPhaseEl = document.getElementById('debug-ult-phase');
+    const timeEl = document.getElementById('debug-time');
+    const fpsEl = document.getElementById('debug-fps');
+    const rosterBodyEl = document.getElementById('debug-roster-body');
+    const reloadBtn = document.getElementById('btn-reload');
+    const pauseBtn = document.getElementById('btn-pause');
+    const speedBtns = Array.from(document.querySelectorAll('[data-speed]'));
+    function renderDebugPanel(info, fpsValue) {
+        ultHeroEl.textContent = `${info.ultHeroName} (${info.ultStyle})`;
+        ultKindEl.textContent = info.ultKind;
+        if (sceneTime < 1.15) {
+            ultPhaseEl.textContent = 'ENTRY / CHARGE';
+            ultPhaseEl.className = 'badge badge-muted';
+        } else if (info.ultActive) {
+            ultPhaseEl.textContent = 'ULTIMATE AKTIF';
+            ultPhaseEl.className = 'badge badge-ult';
+        } else {
+            ultPhaseEl.textContent = 'FORMASI SELESAI';
+            ultPhaseEl.className = 'badge badge-muted';
+        }
+        timeEl.textContent = `${sceneTime.toFixed(2)}s`;
+        fpsEl.textContent = `${fpsValue}`;
+        if (rosterBodyEl.children.length !== info.heroStates.length) {
+            rosterBodyEl.innerHTML = '';
+            for (const h of info.heroStates){
+                const row = document.createElement('tr');
+                row.dataset.index = String(h.index);
+                row.innerHTML = `<td class="col-idx">${h.index + 1}</td>` + `<td class="col-name"></td>` + `<td class="col-tier"><span class="tier-pill"></span></td>` + `<td class="col-move"><code></code></td>`;
+                rosterBodyEl.appendChild(row);
+            }
+        }
+        for(let i = 0; i < info.heroStates.length; i++){
+            const h = info.heroStates[i];
+            const row = rosterBodyEl.children[i];
+            row.className = h.isUltActive ? 'row-ult-active' : '';
+            const nameCell = row.children[1];
+            const tierSpan = row.children[2].firstElementChild;
+            const moveCode = row.children[3].firstElementChild;
+            nameCell.textContent = h.isUltActive ? `${h.name} ★` : h.name;
+            tierSpan.textContent = h.tier;
+            tierSpan.className = `tier-pill tier-${h.tier.toLowerCase()}`;
+            moveCode.textContent = h.move;
+        }
+    }
+    function updateSpeedButtons() {
+        for (const btn of speedBtns){
+            const val = Number(btn.dataset.speed);
+            btn.classList.toggle('active', val === speed);
+        }
+    }
+    reloadBtn.addEventListener('click', ()=>{
+        currentUltimate = selectReloadUltimate();
+        sceneTime = 0;
+        const info = drawAssembleFormation(ctx, sceneTime, currentUltimate);
+        renderDebugPanel(info, currentFps);
+    });
+    pauseBtn.addEventListener('click', ()=>{
+        paused = !paused;
+        pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+        pauseBtn.classList.toggle('active', paused);
+    });
+    for (const btn of speedBtns){
+        btn.addEventListener('click', ()=>{
+            const val = Number(btn.dataset.speed);
+            if (val === 0.25 || val === 0.5 || val === 1) {
+                speed = val;
+                updateSpeedButtons();
+            }
+        });
+    }
+    updateSpeedButtons();
+    const frameTimestamps = [];
+    let currentFps = 0;
+    let lastFrameMs = performance.now();
+    let lastDebugUpdateMs = 0;
+    const initialInfo = drawAssembleFormation(ctx, sceneTime, currentUltimate);
+    renderDebugPanel(initialInfo, 0);
+    function tick(nowMs) {
+        const dtSeconds = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000));
+        lastFrameMs = nowMs;
+        frameTimestamps.push(nowMs);
+        while(frameTimestamps.length > 0 && frameTimestamps[0] < nowMs - 1000){
+            frameTimestamps.shift();
+        }
+        currentFps = frameTimestamps.length;
+        if (!paused) {
+            sceneTime += dtSeconds * speed;
+        }
+        const info = drawAssembleFormation(ctx, sceneTime, currentUltimate);
+        if (nowMs - lastDebugUpdateMs >= 80 || paused) {
+            renderDebugPanel(info, currentFps);
+            lastDebugUpdateMs = nowMs;
+        }
+        requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+}
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+} else {
+    boot();
+}
+
+})();
+</script>
+</body>
+</html>

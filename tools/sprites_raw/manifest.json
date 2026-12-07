@@ -1,0 +1,15 @@
+[
+  {"id": 1, "name": "War Machine", "atlas": "char_01", "profile": "repulsor_heavy", "anchorX": 51, "anchorY": 162, "floating": true, "w": 45, "h": 37},
+  {"id": 2, "name": "Falcon", "atlas": "char_02", "profile": "wings", "anchorX": 115, "anchorY": 146, "floating": true, "w": 69, "h": 58},
+  {"id": 3, "name": "Doctor Strange", "atlas": "char_03", "profile": "mystic", "anchorX": 189, "anchorY": 159, "floating": true, "w": 65, "h": 56},
+  {"id": 4, "name": "Spider-Man", "atlas": "char_04", "profile": "spider", "anchorX": 257, "anchorY": 168, "floating": true, "w": 41, "h": 42},
+  {"id": 5, "name": "Vision", "atlas": "char_05", "profile": "mindstone", "anchorX": 320, "anchorY": 153, "floating": true, "w": 41, "h": 47},
+  {"id": 6, "name": "Hawkeye", "atlas": "char_06", "profile": "archer", "anchorX": 29, "anchorY": 242, "floating": false, "w": 33, "h": 43},
+  {"id": 7, "name": "Scarlet Witch", "atlas": "char_07", "profile": "chaos", "anchorX": 73, "anchorY": 242, "floating": false, "w": 47, "h": 53},
+  {"id": 8, "name": "Captain America", "atlas": "char_08", "profile": "shield", "anchorX": 120, "anchorY": 242, "floating": false, "w": 33, "h": 48},
+  {"id": 9, "name": "Thor", "atlas": "char_09", "profile": "thunder", "anchorX": 168, "anchorY": 242, "floating": false, "w": 52, "h": 51},
+  {"id": 10, "name": "Hulk", "atlas": "char_10", "profile": "titan", "anchorX": 211, "anchorY": 243, "floating": false, "w": 42, "h": 59},
+  {"id": 11, "name": "Iron Man", "atlas": "char_11", "profile": "repulsor", "anchorX": 261, "anchorY": 242, "floating": false, "w": 30, "h": 35},
+  {"id": 12, "name": "Black Widow", "atlas": "char_12", "profile": "agent", "anchorX": 295, "anchorY": 242, "floating": false, "w": 31, "h": 47},
+  {"id": 13, "name": "Black Panther", "atlas": "char_13", "profile": "panther", "anchorX": 331, "anchorY": 242, "floating": false, "w": 29, "h": 42}
+]

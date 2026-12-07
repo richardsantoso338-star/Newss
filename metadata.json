@@ -1,0 +1,6 @@
+{
+  "name": "MallHunt AI",
+  "description": "AI-powered mall deal finder and Threads scraper for shopping promos",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

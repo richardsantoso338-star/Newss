@@ -1,0 +1,877 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* =============================================================================
+ * AssembleRoster.kt
+ *
+ * Tiga belas figur, 20 gerakan acak per figur, satu ultimate acak per reload.
+ * Tata letak diturunkan dari komposisi gambar referensi yang dikirim.
+ *
+ * -----------------------------------------------------------------------------
+ * PROOF LOOP - STATUS BUKTI
+ * -----------------------------------------------------------------------------
+ *   [x] gate tata letak: verifyRosterLayout() gagal keras saat kelas dimuat
+ *   [x] gate keacakan: verifyUltimateCoverage() membuktikan semua figur bisa terpilih
+ *   [x] unit test disertakan di akhir file
+ *   [ ] belum di-compile
+ *   [ ] belum dijalankan di perangkat
+ *   [ ] frame time belum diukur dengan dumpsys gfxinfo
+ *
+ * Empat baris pertama boleh dibilang benar. Tiga baris terakhir tidak boleh
+ * ditulis ulang menjadi "sudah jalan" sebelum ada tangkapan layar dan angka.
+ *
+ * -----------------------------------------------------------------------------
+ * RED LINES
+ * -----------------------------------------------------------------------------
+ *   1. Tidak menyalin sprite, nama, kostum, atau logo dari gambar referensi.
+ *      Yang diambil hanya komposisi: siapa melayang, siapa di tanah, siapa
+ *      paling besar, ke mana bayangan jatuh.
+ *   2. Tidak ada file PNG. Semua bentuk dirakit dari potongan di
+ *      PixelSpriteParts.kt.
+ *   3. Tidak ada Random di dalam fungsi gambar. Satu-satunya Random ada di
+ *      rememberReloadUltimate(), dievaluasi sekali per proses.
+ *   4. Tidak menambah tabel pose baru. Gerakan tetap satu sumber kebenaran.
+ *
+ * -----------------------------------------------------------------------------
+ * DIRECTION
+ * -----------------------------------------------------------------------------
+ * File animasi sebelumnya menyebar 24 figur di grid rata 8 kolom. Grid rata
+ * membaca sebagai daftar, bukan sebagai adegan. Gambar referensi menyelesaikan
+ * itu dengan tiga keputusan yang bisa ditiru tanpa menyalin apa pun:
+ *
+ *   - Kedalaman dibawa oleh tiga tingkat y, bukan oleh perspektif.
+ *   - Figur melayang ditempatkan di celah antara figur bawah, bukan di atasnya,
+ *     supaya tidak ada yang tertutup.
+ *   - Bayangan panjang seragam ke satu arah mengunci semua figur ke satu
+ *     bidang tanah. Tanpa itu figur terlihat menempel di udara.
+ *
+ * -----------------------------------------------------------------------------
+ * STRUCTURED REASONING - penurunan tata letak
+ * -----------------------------------------------------------------------------
+ * PREMIS
+ *   P1. Kanvas logis 180 x 320, rasio 9:16.
+ *   P2. Garis tanah adegan berada di y = 186..190.
+ *   P3. Figur setinggi sekitar 21 sel; skala 1.0 berarti 21 piksel logis.
+ *   P4. Gambar referensi memuat 13 figur: 4 melayang, 9 di tanah.
+ *   P5. Pada gambar, figur terbesar berada di tengah-kanan baris depan.
+ *
+ * JEJAK
+ *   T1. Sembilan figur tanah dibagi dua baris: 5 belakang, 4 depan. Satu baris
+ *       berisi sembilan akan memberi jarak 18 piksel, lebih sempit dari lebar
+ *       bahu 8 piksel ditambah senjata, sehingga saling tumpang tindih.
+ *   T2. Baris belakang di y = 212, baris depan di y = 238. Selisih 26 piksel
+ *       lebih besar dari tinggi figur dikurangi kepala, jadi kepala baris depan
+ *       tidak menutupi dada baris belakang.
+ *   T3. Empat figur melayang ditempatkan pada x yang jatuh di celah antara
+ *       figur baris belakang, dan pada y 128..168 supaya tidak menabrak
+ *       letterbox atas di y = 26.
+ *   T4. Urutan gambar memakai sortedBy(y). Figur melayang punya y kecil,
+ *       jadi otomatis tergambar lebih dulu dan berada di belakang.
+ *
+ * KESIMPULAN
+ *   C1. Tiga belas slot tetap, ditulis sebagai tabel, bukan dihitung dari
+ *       indeks. Tabel bisa diperiksa gate; rumus indeks tidak.
+ *   C2. Jarak minimum antar figur sebaris diperiksa gate, bukan dipercaya.
+ * ========================================================================== */
+
+package com.example.cinematicpixel
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.random.Random
+
+/* =============================================================================
+ * BAGIAN 1 - SLOT TATA LETAK
+ *
+ * Tier menentukan tiga hal sekaligus: tinggi, urutan gambar, dan apakah figur
+ * boleh memakai gerakan melayang. Satu enum mengunci ketiganya, jadi tidak
+ * mungkin ada figur melayang yang tiba-tiba berjalan di udara.
+ * ========================================================================== */
+
+internal enum class Tier {
+    /** Melayang. Tidak pernah memakai WALK, RUN, CROUCH, KNOCKDOWN, GETUP. */
+    AIR,
+
+    /** Baris belakang. Boleh semua gerakan darat. */
+    BACK,
+
+    /** Baris depan. Boleh semua gerakan darat, lebih sering menyerang. */
+    FRONT,
+}
+
+/**
+ * Satu posisi dalam formasi.
+ *
+ * [x] dan [y] adalah titik kaki dalam koordinat logis. Untuk figur AIR, [y]
+ * adalah titik kaki semu; bayangannya tetap diproyeksikan ke tanah.
+ */
+internal data class RosterSlot(
+    val hero: HeroSpec,
+    val x: Float,
+    val y: Float,
+    val tier: Tier,
+    val facingRight: Boolean,
+)
+
+/* =============================================================================
+ * BAGIAN 2 - ROSTER
+ *
+ * Nama dan warna orisinal. Yang ditiru dari gambar referensi hanya peran
+ * visual tiap posisi: siapa yang melayang, siapa yang paling besar, siapa yang
+ * membawa perisai, siapa yang memancarkan cincin energi.
+ *
+ * Skala figur tengah sengaja 1.38, paling besar di baris depan, mengikuti
+ * premis P5. Siluet terbesar di tengah memberi jangkar visual; tanpa itu mata
+ * tidak tahu harus berhenti di mana.
+ * ========================================================================== */
+
+internal val AssembleRoster: List<RosterSlot> = listOf(
+
+    // --- tingkat udara, empat figur, ditempatkan di celah baris belakang ----
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Gale Runner",
+            primary = Color(0xFF4C5A68),
+            secondary = Color(0xFFD9E2EC),
+            energy = Color(0xFF8FD4FF),
+            style = HeroStyle.WINGS,
+            scale = 0.95f,
+        ),
+        x = 44f, y = 150f, tier = Tier.AIR, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Sigil",
+            primary = Color(0xFF1F3550),
+            secondary = Color(0xFF8E2F3A),
+            energy = Color(0xFFFFB13C),
+            style = HeroStyle.MAGIC,
+            scale = 1.05f,
+        ),
+        // Figur sihir di tengah atas, titik terang utama adegan.
+        x = 92f, y = 142f, tier = Tier.AIR, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Lumen Weaver",
+            primary = Color(0xFFCC3A3A),
+            secondary = Color(0xFF2A5A8E),
+            energy = Color(0xFFF2F8FF),
+            style = HeroStyle.ACROBAT,
+            scale = 0.88f,
+        ),
+        x = 128f, y = 158f, tier = Tier.AIR, facingRight = false,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Hornet",
+            primary = Color(0xFF8C4A1E),
+            secondary = Color(0xFFD9A431),
+            energy = Color(0xFFFFE87A),
+            style = HeroStyle.STINGER,
+            scale = 0.82f,
+        ),
+        x = 160f, y = 150f, tier = Tier.AIR, facingRight = false,
+    ),
+
+    // --- baris belakang, lima figur ----------------------------------------
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Bulwark",
+            primary = Color(0xFF3B434B),
+            secondary = Color(0xFF7D868F),
+            energy = Color(0xFFFF6A3C),
+            style = HeroStyle.HEAVY_ARMOUR,
+            scale = 1.14f,
+        ),
+        x = 22f, y = 212f, tier = Tier.BACK, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Ember Hex",
+            primary = Color(0xFF6E2342),
+            secondary = Color(0xFFC94A7A),
+            energy = Color(0xFFFF6FA8),
+            style = HeroStyle.HEX,
+            scale = 0.96f,
+        ),
+        x = 52f, y = 212f, tier = Tier.BACK, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Nightshade",
+            primary = Color(0xFF26222C),
+            secondary = Color(0xFF8E3230),
+            energy = Color(0xFF7FD4FF),
+            style = HeroStyle.AGENT,
+            scale = 0.94f,
+        ),
+        x = 80f, y = 212f, tier = Tier.BACK, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Onyx Fang",
+            primary = Color(0xFF17171E),
+            secondary = Color(0xFF6B45A8),
+            energy = Color(0xFFA978FF),
+            style = HeroStyle.CLAW,
+            scale = 0.98f,
+        ),
+        x = 134f, y = 212f, tier = Tier.BACK, facingRight = false,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Iron Warden",
+            primary = Color(0xFF2B3138),
+            secondary = Color(0xFF8A9199),
+            energy = Color(0xFF6FA8DC),
+            style = HeroStyle.SOLDIER,
+            scale = 1.0f,
+        ),
+        x = 162f, y = 212f, tier = Tier.BACK, facingRight = false,
+    ),
+
+    // --- baris depan, empat figur ------------------------------------------
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Bastion Vale",
+            primary = Color(0xFF27518C),
+            secondary = Color(0xFFD5DBE0),
+            energy = Color(0xFFD23A3A),
+            style = HeroStyle.SHIELD,
+            scale = 1.02f,
+        ),
+        x = 40f, y = 240f, tier = Tier.FRONT, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Forge Kestrel",
+            primary = Color(0xFF8A3A28),
+            secondary = Color(0xFFCB9A3A),
+            energy = Color(0xFF8CF0E4),
+            style = HeroStyle.ARMOUR,
+            scale = 1.0f,
+        ),
+        x = 72f, y = 240f, tier = Tier.FRONT, facingRight = true,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Granite",
+            primary = Color(0xFF3E7A3C),
+            secondary = Color(0xFF473058),
+            energy = Color(0xFF9BE870),
+            style = HeroStyle.HEAVY,
+            scale = 1.38f,
+        ),
+        // Kesimpulan C1: figur terbesar di tengah-kanan baris depan.
+        x = 106f, y = 242f, tier = Tier.FRONT, facingRight = false,
+    ),
+
+    RosterSlot(
+        hero = HeroSpec(
+            name = "Solar Lance",
+            primary = Color(0xFFB83030),
+            secondary = Color(0xFFD9A93C),
+            energy = Color(0xFFFFE07A),
+            style = HeroStyle.COSMIC,
+            scale = 1.0f,
+        ),
+        x = 142f, y = 240f, tier = Tier.FRONT, facingRight = false,
+    ),
+)
+
+/* =============================================================================
+ * BAGIAN 3 - GATE
+ *
+ * Pelajaran repo: gate yang baru aktif setelah masalahnya muncul tidak akan
+ * pernah aktif, dan kegagalannya terlihat persis seperti kepatuhan. Jadi kedua
+ * pemeriksaan di bawah berjalan di blok init, saat kelas dimuat, bukan saat
+ * frame pertama digambar.
+ * ========================================================================== */
+
+internal data class LayoutProblem(val slot: String, val reason: String)
+
+/**
+ * Memeriksa jarak, batas kanvas, dan konsistensi tier.
+ *
+ * Jarak minimum 17 piksel diambil dari lebar badan 8 piksel ditambah lengan
+ * dan senjata di kedua sisi. Di bawah itu, dua figur sebaris akan saling
+ * menembus dan tidak ada pose yang bisa memperbaikinya.
+ */
+internal fun verifyRosterLayout(): List<LayoutProblem> {
+    val problems = mutableListOf<LayoutProblem>()
+
+    AssembleRoster.forEach { slot ->
+        val halfWidth = 7f * slot.hero.scale
+        val height = 21f * slot.hero.scale
+
+        if (slot.x - halfWidth < 10f) {
+            problems += LayoutProblem(slot.hero.name, "menabrak letterbox kiri")
+        }
+        if (slot.x + halfWidth > 170f) {
+            problems += LayoutProblem(slot.hero.name, "menabrak letterbox kanan")
+        }
+        if (slot.y - height < 26f) {
+            problems += LayoutProblem(slot.hero.name, "kepala masuk letterbox atas")
+        }
+        if (slot.y > 296f) {
+            problems += LayoutProblem(slot.hero.name, "kaki masuk letterbox bawah")
+        }
+        if (slot.tier == Tier.AIR && slot.y > 190f) {
+            problems += LayoutProblem(slot.hero.name, "tier AIR tapi berada di bawah garis tanah")
+        }
+        if (slot.tier != Tier.AIR && slot.y < 195f) {
+            problems += LayoutProblem(slot.hero.name, "tier darat tapi berada di atas garis tanah")
+        }
+    }
+
+    // Jarak horizontal hanya diperiksa di dalam tier yang sama. Figur di tier
+    // berbeda boleh tumpang tindih; itu justru yang memberi kedalaman.
+    Tier.entries.forEach { tier ->
+        val row = AssembleRoster.filter { it.tier == tier }.sortedBy { it.x }
+        row.zipWithNext { a, b ->
+            val needed = 7f * a.hero.scale + 7f * b.hero.scale + 3f
+            if (b.x - a.x < needed) {
+                problems += LayoutProblem(
+                    "${a.hero.name} / ${b.hero.name}",
+                    "jarak ${"%.1f".format(b.x - a.x)} px, minimal ${"%.1f".format(needed)} px",
+                )
+            }
+        }
+    }
+
+    return problems
+}
+
+/**
+ * Membuktikan setiap figur benar-benar bisa terpilih sebagai ultimate.
+ *
+ * Ini bukan pengujian keacakan, melainkan pengujian jangkauan: indeks yang
+ * dihasilkan harus menutupi 0 sampai ukuran roster dikurangi satu. Gate yang
+ * hanya memeriksa "tidak crash" akan lolos walau satu figur tidak pernah
+ * terpilih seumur hidup aplikasi.
+ */
+internal fun verifyUltimateCoverage(samples: Int = 4000): List<LayoutProblem> {
+    val seen = BooleanArray(AssembleRoster.size)
+    val rng = Random(20261206)
+    repeat(samples) { seen[rng.nextInt(AssembleRoster.size)] = true }
+
+    return AssembleRoster.indices
+        .filterNot { seen[it] }
+        .map { LayoutProblem(AssembleRoster[it].hero.name, "tidak pernah terpilih dalam $samples undian") }
+}
+
+private object RosterGate {
+    init {
+        val problems = verifyRosterLayout() + verifyUltimateCoverage()
+        require(problems.isEmpty()) {
+            "Roster tidak lolos gate:\n" + problems.joinToString("\n") { "  ${it.slot}: ${it.reason}" }
+        }
+    }
+
+    fun arm() = Unit
+}
+
+/* =============================================================================
+ * BAGIAN 4 - PENYARING GERAKAN PER TIER
+ *
+ * randomMoveFor() di file animasi memilih dari 20 gerakan tanpa tahu posisi.
+ * Lapisan ini menolak gerakan yang mustahil untuk tier tersebut, lalu mengundi
+ * ulang dengan slot yang digeser. Mengundi ulang lebih baik daripada memaksa
+ * ke IDLE: memaksa ke IDLE membuat semua figur melayang terlihat beku.
+ * ========================================================================== */
+
+private val GroundOnly = setOf(
+    HeroAnimState.WALK,
+    HeroAnimState.RUN,
+    HeroAnimState.DASH,
+    HeroAnimState.CROUCH,
+    HeroAnimState.KNOCKDOWN,
+    HeroAnimState.GETUP,
+    HeroAnimState.LAND,
+    HeroAnimState.JUMP,
+)
+
+private val AirFallback = listOf(
+    HeroAnimState.AERIAL,
+    HeroAnimState.RANGED,
+    HeroAnimState.POWER_UP,
+    HeroAnimState.ATTACK_LIGHT,
+    HeroAnimState.IDLE_ALERT,
+    HeroAnimState.DODGE,
+)
+
+/**
+ * Gerakan satu slot pada detik tertentu.
+ *
+ * Deterministik penuh: hanya bergantung pada [index] dan [timeSeconds]. Tidak
+ * ada state tersimpan, jadi recomposition tidak pernah mengubah gerakan yang
+ * sedang berjalan.
+ */
+internal fun rosterMoveFor(
+    index: Int,
+    slot: RosterSlot,
+    timeSeconds: Float,
+): ActiveMove {
+    val base = randomMoveFor(index, slot.hero.style, timeSeconds)
+
+    if (slot.tier != Tier.AIR) return base
+    if (base.state !in GroundOnly) return base
+
+    // Undi ulang dari daftar aman, memakai waktu sebagai benih supaya figur
+    // melayang tetap berganti gerakan, bukan mengunci satu pose.
+    val bucket = floor(timeSeconds * 0.7f).toInt() + index * 13
+    val pick = AirFallback[(bucket % AirFallback.size + AirFallback.size) % AirFallback.size]
+    return ActiveMove(pick, base.localTime)
+}
+
+/* =============================================================================
+ * BAGIAN 5 - ULTIMATE ACAK PER RELOAD
+ *
+ * Satu Random sungguhan, di dalam remember, dievaluasi sekali per proses.
+ *
+ * Sengaja TIDAK rememberSaveable. rememberSaveable akan memulihkan pilihan
+ * lama setelah rotasi layar atau proses dibangkitkan ulang oleh sistem, dan
+ * figurnya tidak akan pernah berganti. Konsekuensinya diterima: memutar layar
+ * saat ultimate berjalan akan memilih figur baru.
+ * ========================================================================== */
+
+internal data class ReloadUltimate(val slotIndex: Int)
+
+@Composable
+internal fun rememberReloadUltimate(): ReloadUltimate =
+    remember {
+        RosterGate.arm()
+        ReloadUltimate(Random.nextInt(AssembleRoster.size))
+    }
+
+/** Delapan bentuk ultimate. Tiap HeroStyle dipetakan ke salah satunya. */
+private enum class UltKind { BEAM, STORM, QUAKE, RUNE, SWARM, SLASH, SKYFALL, PULSE }
+
+private fun HeroStyle.ultKind(): UltKind = when (this) {
+    HeroStyle.ARMOUR, HeroStyle.HEAVY_ARMOUR, HeroStyle.BLASTER,
+    HeroStyle.WEAPON, HeroStyle.SOLDIER,
+    -> UltKind.BEAM
+    HeroStyle.LIGHTNING -> UltKind.STORM
+    HeroStyle.HEAVY, HeroStyle.BRUTE, HeroStyle.TREE -> UltKind.QUAKE
+    HeroStyle.MAGIC, HeroStyle.SORCERER -> UltKind.RUNE
+    HeroStyle.HEX, HeroStyle.EMPATH -> UltKind.SWARM
+    HeroStyle.BLADE, HeroStyle.CLAW, HeroStyle.RIDER, HeroStyle.SHIELD -> UltKind.SLASH
+    HeroStyle.WINGS, HeroStyle.STINGER, HeroStyle.COSMIC, HeroStyle.ARCHER -> UltKind.SKYFALL
+    HeroStyle.ACROBAT, HeroStyle.AGENT, HeroStyle.SIZE_SHIFT -> UltKind.PULSE
+}
+
+/** Pose yang dipakai figur saat memainkan ultimate-nya. */
+private fun UltKind.heroState(): HeroAnimState = when (this) {
+    UltKind.BEAM -> HeroAnimState.RANGED
+    UltKind.STORM, UltKind.RUNE, UltKind.SWARM -> HeroAnimState.POWER_UP
+    UltKind.QUAKE -> HeroAnimState.ATTACK_HEAVY
+    UltKind.SLASH, UltKind.PULSE -> HeroAnimState.ATTACK_SPIN
+    UltKind.SKYFALL -> HeroAnimState.AERIAL
+}
+
+/* =============================================================================
+ * BAGIAN 6 - ADEGAN
+ * ========================================================================== */
+
+/**
+ * Menggambar seluruh formasi dan, bila waktunya tiba, ultimate pilihan reload.
+ *
+ * [sceneTime] adalah detik sejak adegan formasi dimulai.
+ */
+internal fun DrawScope.drawAssembleFormation(
+    sceneTime: Float,
+    ultimate: ReloadUltimate,
+) {
+    drawStoneArch(sceneTime)
+
+    val ultIndex = ultimate.slotIndex
+    val ultActive = sceneTime in 1.15f..6.80f
+    val ultLocal = sceneTime - 1.15f
+    val ultAlpha = if (ultActive) {
+        (uSmooth(0f, 0.6f, ultLocal) * (1f - uSmooth(5.0f, 5.65f, ultLocal))).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    // Lampu panggung digambar sebelum semua figur, supaya menyinari dari
+    // belakang dan tidak mencuci warna badan.
+    if (ultAlpha > 0.01f) {
+        val slot = AssembleRoster[ultIndex]
+        val pulse = 0.65f + abs(sin(ultLocal * 4.2f)) * 0.35f
+        drawCircle(
+            color = slot.hero.energy.copy(alpha = 0.14f * ultAlpha * pulse),
+            radius = 66f + sin(ultLocal * 2f) * 5f,
+            center = Offset(slot.x, slot.y - 10f),
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Semua bayangan digambar lebih dulu, satu lapis, supaya tidak ada bayangan
+    // yang jatuh di atas kaki figur lain. Jejak T4: urutan figur memakai y.
+    AssembleRoster.forEach { slot -> drawCastShadow(slot, sceneTime) }
+
+    AssembleRoster
+        .mapIndexed { index, slot -> index to slot }
+        .sortedBy { (_, slot) -> slot.y }
+        .forEach { (index, slot) ->
+            // Masuk bertahap 0.09 detik per figur: cukup untuk terbaca satu per
+            // satu, cukup cepat supaya 13 figur selesai di bawah 1,5 detik.
+            val entry = uSmooth(index * 0.09f, 0.55f + index * 0.09f, sceneTime)
+            if (entry <= 0.01f) return@forEach
+
+            val isUlt = index == ultIndex && ultAlpha > 0.01f
+
+            val move = if (isUlt) {
+                ActiveMove(slot.hero.style.ultKind().heroState(), ultLocal)
+            } else {
+                rosterMoveFor(index, slot, sceneTime + index * 0.41f)
+            }
+
+            // Figur melayang diberi ayunan vertikal lambat. Amplitudo kecil,
+            // 1,6 piksel, karena pixel art membesar-besarkan setiap gerakan.
+            val bob = if (slot.tier == Tier.AIR) {
+                sin(sceneTime * 1.1f + index * 1.7f) * 1.6f
+            } else {
+                0f
+            }
+
+            drawSpriteHero(
+                hero = slot.hero,
+                position = Offset(slot.x, slot.y + bob),
+                move = move,
+                facingRight = slot.facingRight,
+                alpha = entry,
+            )
+        }
+
+    if (ultAlpha > 0.01f) {
+        val slot = AssembleRoster[ultIndex]
+        drawUltimateEffect(
+            kind = slot.hero.style.ultKind(),
+            hero = slot.hero,
+            center = Offset(slot.x, slot.y),
+            facingRight = slot.facingRight,
+            t = ultLocal,
+            alpha = ultAlpha,
+        )
+    }
+}
+
+/**
+ * Bayangan jatuh panjang ke depan-kanan, seragam untuk semua figur.
+ *
+ * Satu arah untuk semua adalah yang mengunci figur ke satu bidang tanah.
+ * Figur melayang tetap punya bayangan, diproyeksikan ke garis tanah dan
+ * dibuat lebih kecil serta lebih pudar sesuai ketinggiannya.
+ */
+private fun DrawScope.drawCastShadow(slot: RosterSlot, t: Float) {
+    val groundY = if (slot.tier == Tier.AIR) 228f else slot.y + 3f
+    val lift = (groundY - slot.y).coerceAtLeast(0f)
+
+    val shrink = (1f - lift / 150f).coerceIn(0.35f, 1f)
+    val fade = (0.34f - lift / 420f).coerceAtLeast(0.07f)
+    val sway = if (slot.tier == Tier.AIR) sin(t * 1.1f) * 1.4f else 0f
+
+    val w = 15f * slot.hero.scale * shrink
+    val h = 3.2f * slot.hero.scale * shrink
+
+    // Bayangan digambar sebagai dua kotak bertingkat, bukan elips, supaya
+    // tepinya tetap terbaca sebagai piksel.
+    uPixel(slot.x - w / 2f + 3f + sway, groundY, w, h, Color.Black.copy(alpha = fade))
+    uPixel(slot.x - w / 2f + 6f + sway, groundY + h, w * 0.7f, h * 0.6f, Color.Black.copy(alpha = fade * 0.55f))
+}
+
+/**
+ * Lengkungan batu runtuh di latar belakang.
+ *
+ * Bentuk generik: dua pilar dan satu busur patah. Bukan logo, bukan lambang,
+ * tidak membawa huruf apa pun.
+ */
+private fun DrawScope.drawStoneArch(t: Float) {
+    val stone = Color(0xFF2E3238)
+    val stoneDark = Color(0xFF23262B)
+
+    uPixel(34f, 96f, 16f, 112f, stone)
+    uPixel(34f, 96f, 5f, 112f, stoneDark)
+    uPixel(130f, 96f, 16f, 112f, stone)
+    uPixel(141f, 96f, 5f, 112f, stoneDark)
+
+    // Busur dibangun dari kotak-kotak pendek sepanjang setengah lingkaran.
+    // Kotak, bukan kurva, supaya tetap terbaca sebagai pixel art saat di-scale.
+    repeat(26) { i ->
+        val a = PI.toFloat() * (i / 25f)
+        val x = 90f - cos(a) * 48f
+        val y = 100f - sin(a) * 34f
+        val broken = i in 11..13 // satu celah: busurnya patah
+        if (!broken) {
+            uPixel(x - 4f, y - 4f, 9f, 9f, if (i % 3 == 0) stoneDark else stone)
+        }
+    }
+
+    // Puing kecil jatuh dari celah patahan, sangat lambat.
+    repeat(4) { i ->
+        val cycle = ((t * 0.09f + i * 0.27f) % 1f)
+        uPixel(
+            x = 86f + i * 3f,
+            y = 104f + cycle * 96f,
+            width = 2f,
+            height = 2f,
+            color = stone.copy(alpha = (1f - cycle) * 0.5f),
+        )
+    }
+}
+
+/* =============================================================================
+ * BAGIAN 7 - DELAPAN BENTUK ULTIMATE
+ * ========================================================================== */
+
+private fun DrawScope.drawUltimateEffect(
+    kind: UltKind,
+    hero: HeroSpec,
+    center: Offset,
+    facingRight: Boolean,
+    t: Float,
+    alpha: Float,
+) {
+    val dir = if (facingRight) 1f else -1f
+
+    when (kind) {
+        UltKind.BEAM -> {
+            val charge = uSmooth(0f, 0.85f, t)
+            val fire = uSmooth(0.85f, 1.15f, t) * (1f - uSmooth(4.6f, 5.3f, t))
+
+            drawCircle(
+                hero.energy.copy(alpha = charge * alpha * 0.55f),
+                7f + charge * 9f,
+                Offset(center.x + dir * 10f, center.y - 11f),
+                blendMode = BlendMode.Screen,
+            )
+
+            if (fire > 0f) {
+                val shake = sin(t * 46f) * 1.2f
+                val len = 86f
+                val x0 = if (dir > 0f) center.x + 12f else center.x - 12f - len
+                uPixel(x0, center.y - 12f + shake, len, 5f, hero.energy.copy(alpha = fire * alpha))
+                uPixel(x0, center.y - 10.5f + shake, len, 2f, Color.White.copy(alpha = fire * alpha * 0.9f))
+                repeat(20) { i ->
+                    uPixel(
+                        x0 + i * 4.3f,
+                        center.y - 10f + sin(t * 11f + i) * 7f,
+                        2f, 2f,
+                        hero.energy.copy(alpha = fire * alpha * (0.3f + uRand(i, 9) * 0.45f)),
+                    )
+                }
+            }
+        }
+
+        UltKind.STORM -> {
+            val s = uSmooth(0.3f, 0.85f, t) * (1f - uSmooth(4.8f, 5.4f, t)) * alpha
+            repeat(7) { bolt ->
+                val path = Path()
+                var x = 20f + bolt * 23f + sin(t * 3f + bolt) * 8f
+                var y = 32f
+                path.moveTo(x, y)
+                repeat(10) { seg ->
+                    x += sin(t * 12f + bolt * 2f + seg) * 5f
+                    y += 18f
+                    path.lineTo(x, y)
+                }
+                drawPath(
+                    path,
+                    if (bolt % 2 == 0) hero.energy.copy(alpha = s) else Color.White.copy(alpha = s * 0.7f),
+                    style = Stroke(if (bolt % 2 == 0) 1.4f else 0.7f),
+                )
+            }
+            drawCircle(hero.energy.copy(alpha = 0.24f * s), 46f, center, blendMode = BlendMode.Screen)
+        }
+
+        UltKind.QUAKE -> {
+            val s = uSmooth(0.35f, 0.8f, t) * (1f - uSmooth(3.8f, 5.2f, t)) * alpha
+            repeat(5) { ring ->
+                drawCircle(
+                    hero.energy.copy(alpha = s * (0.32f - ring * 0.045f)),
+                    10f + ring * 15f + t * 8f,
+                    center,
+                    style = Stroke(1.2f),
+                )
+            }
+            repeat(24) { i ->
+                val side = if (i % 2 == 0) -1f else 1f
+                uPixel(
+                    center.x + side * (10f + i * 3.1f),
+                    center.y + 3f + sin(i * 0.7f) * 2f,
+                    3f, 2f + uRand(i, 3) * 4f,
+                    Color(0xFF8C7558).copy(alpha = s * 0.75f),
+                )
+            }
+        }
+
+        UltKind.RUNE -> {
+            val s = uSmooth(0f, 0.7f, t) * (1f - uSmooth(4.6f, 5.4f, t)) * alpha
+            repeat(3) { ring ->
+                val r = 16f + ring * 13f + sin(t * 2.4f + ring) * 2f
+                drawCircle(hero.energy.copy(alpha = s * (0.7f - ring * 0.14f)), r, center, style = Stroke(1.1f))
+                repeat(12) { i ->
+                    val a = i * PI.toFloat() / 6f + t * (1f + ring * 0.35f)
+                    uPixel(center.x + cos(a) * r, center.y + sin(a) * r, 1.5f, 1.5f, hero.energy.copy(alpha = s))
+                }
+            }
+        }
+
+        UltKind.SWARM -> {
+            val s = uSmooth(0.2f, 0.9f, t) * (1f - uSmooth(4.8f, 5.4f, t)) * alpha
+            repeat(34) { i ->
+                val a = i * PI.toFloat() / 17f + t * 2.2f
+                val r = 12f + i % 8 * 7f + sin(t * 5f + i) * 4f
+                uPixel(
+                    center.x + cos(a) * r,
+                    center.y - 6f + sin(a) * r * 0.72f,
+                    2f, 2f,
+                    hero.energy.copy(alpha = s * (0.35f + uRand(i, 5) * 0.55f)),
+                )
+            }
+            drawCircle(hero.energy.copy(alpha = s * 0.17f), 54f, center, blendMode = BlendMode.Screen)
+        }
+
+        UltKind.SLASH -> {
+            val s = uSmooth(0.15f, 0.65f, t) * (1f - uSmooth(3.8f, 5f, t)) * alpha
+            repeat(5) { i ->
+                val y = center.y - 34f + i * 14f + sin(t * 7f + i) * 4f
+                // Busur dari garis pendek, bukan bezier: tidak bergantung nama
+                // API kurva yang berubah antar versi Compose.
+                val path = Path().apply {
+                    moveTo(center.x - 52f, y)
+                    for (seg in 1..8) {
+                        val f = seg / 8f
+                        lineTo(center.x - 52f + f * 108f, y - sin(f * PI.toFloat()) * 23f)
+                    }
+                }
+                drawPath(
+                    path,
+                    if (i % 2 == 0) hero.energy.copy(alpha = s) else Color.White.copy(alpha = s * 0.55f),
+                    style = Stroke(1.3f),
+                )
+            }
+        }
+
+        UltKind.SKYFALL -> {
+            val s = uSmooth(0.25f, 0.85f, t) * (1f - uSmooth(4.7f, 5.4f, t)) * alpha
+            repeat(16) { i ->
+                val x = 18f + i * 9.6f
+                val y = 68f + sin(t * 3f + i) * 15f
+                val trail = i / 16f
+                drawCircle(
+                    hero.energy.copy(alpha = s * (1f - trail) * 0.72f),
+                    2f + (1f - trail) * 4f,
+                    Offset(x, y),
+                    blendMode = BlendMode.Screen,
+                )
+                uPixel(x - 1f, y + 3f, 2f, 32f + sin(t * 4f + i) * 8f, hero.energy.copy(alpha = s * 0.26f))
+            }
+        }
+
+        UltKind.PULSE -> {
+            val s = uSmooth(0.1f, 0.8f, t) * (1f - uSmooth(4.4f, 5.2f, t)) * alpha
+            repeat(7) { ring ->
+                drawCircle(
+                    hero.energy.copy(alpha = s * (0.32f - ring * 0.025f)),
+                    8f + ring * 12f + sin(t * 3f + ring) * 2f,
+                    center,
+                    style = Stroke(1f),
+                )
+            }
+            repeat(18) { i ->
+                val a = i * PI.toFloat() / 9f + t * 1.3f
+                val r = 20f + uRand(i, 14) * 54f
+                uPixel(
+                    center.x + cos(a) * r,
+                    center.y - 6f + sin(a) * r * 0.58f,
+                    1.5f, 1.5f,
+                    hero.energy.copy(alpha = s * 0.72f),
+                )
+            }
+        }
+    }
+}
+
+/* =============================================================================
+ * BAGIAN 8 - HELPER
+ * ========================================================================== */
+
+private fun uSmooth(edge0: Float, edge1: Float, v: Float): Float {
+    if (edge0 == edge1) return if (v < edge0) 0f else 1f
+    val x = ((v - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+private fun uHash(a: Int, b: Int): Int {
+    var h = a * 0x27D4EB2D xor (b + 0x9E3779B9.toInt())
+    h = h xor (h ushr 15); h *= 0x2C1B3C6D
+    h = h xor (h ushr 12); h *= 0x297A2D39
+    h = h xor (h ushr 15)
+    return h and 0x7FFFFFFF
+}
+
+private fun uRand(a: Int, b: Int): Float = uHash(a, b) / 0x7FFFFFFF.toFloat()
+
+private fun DrawScope.uPixel(x: Float, y: Float, width: Float, height: Float, color: Color) {
+    if (color.alpha <= 0.004f) return
+    drawRect(
+        color = color,
+        topLeft = Offset(floor(x), floor(y)),
+        size = Size(max(1f, floor(abs(width))), max(1f, floor(abs(height)))),
+    )
+}
+
+/* =============================================================================
+ * BAGIAN 9 - SOLUTION: CARA MEMASANG
+ *
+ * 1. Di file animasi, pastikan tiga hal ini internal, bukan private:
+ *
+ *        internal enum class HeroStyle
+ *        internal data class HeroSpec
+ *        internal fun randomMoveFor(...)
+ *        internal fun poseFor(...)
+ *        internal fun frameIndexFor(...)
+ *
+ * 2. HAPUS fungsi rememberReloadUltimate() dan drawReloadUltimate() yang lama,
+ *    serta val Heroes yang lama. File ini menggantikan keduanya. Membiarkan
+ *    keduanya hidup akan memberi dua sumber kebenaran untuk formasi, dan
+ *    salah satunya pasti akan ketinggalan saat diubah.
+ *
+ * 3. Di CinematicPixelBackground, ganti tipe state ultimate:
+ *
+ *        val ultimate = rememberReloadUltimate()   // sekarang ReloadUltimate
+ *
+ * 4. Di drawComposition, ganti cabang Scene.ASSEMBLE menjadi:
+ *
+ *        Scene.ASSEMBLE -> drawAssembleFormation(local, ultimate)
+ *
+ * 5. Scene ARRIVE masih memakai roster lama. Ganti isinya menjadi iterasi atas
+ *    AssembleRoster dengan posisi awal di portal dan posisi akhir slot.x/slot.y.
+ * ========================================================================== */

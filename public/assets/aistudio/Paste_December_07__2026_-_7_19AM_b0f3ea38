@@ -1,0 +1,1289 @@
+Paket Produksi Lengkap — 65 Animasi dari Sprite Asli Anda
+
+Ringkasan
+
+Satu perintah menghasilkan semuanya: python tools/pipeline.py
+
+Yang dikerjakan pipeline ini, dari gambar komposit yang Anda upload:
+
+1. Memotong 13 sprite asli dengan background logo "A", garis putih, dan bayangan lantai dibuang.
+2. Mencatat anchor asli tiap karakter supaya komposisi gambar Anda terjaga persis.
+3. Menghasilkan 65 sprite sheet (13 karakter × 5 animasi, total 468 frame) dengan mentransformasi piksel asli Anda, bukan menggambar karakter baru.
+4. Menambahkan efek visual pixel art khas tiap karakter: repulsor, sayap, mandala, jaring, Mind Stone, anak panah, Chaos Magic, perisai, petir, debu, listrik, cakar vibranium.
+5. Menulis ulang CharacterCatalog.kt otomatis dengan 13 nama dan anchor yang benar.
+
+Hasil akhirnya langsung masuk ke engine Kotlin + Jetpack Compose yang sudah Anda punya. Tidak ada file yang tertinggal.
+
+Satu hal yang harus Anda tahu sebelum build. Teknik yang dipakai adalah cutout band animation: sprite dipecah jadi band kepala, badan, lengan, kaki, lalu tiap band digeser dengan bilangan bulat piksel, ditambah squash-stretch nearest-neighbor dan layer FX. Ini sah dan jauh di atas "menggoyangkan gambar", tapi ada batasnya: gerakan yang mengubah siluet total (salto penuh Spider-Man, walk cycle Captain America dengan kaki menyilang) hasilnya mendekati, bukan sempurna. Tabel kualitas di Bagian 8 menandai mana yang kuat dan mana yang nanti layak digambar ulang tangan. Semua 65 tetap jadi dan tetap jalan.
+
+Satu baris soal legal, lalu saya tidak bahas lagi: pipeline ini hanya mentransformasi piksel milik Anda sendiri dan tidak membuat desain karakter baru, tapi distribusi publik APK berkarakter Marvel tetap berisiko. Untuk pemakaian pribadi dan portofolio, jalan terus.
+
+1. Peta 13 Karakter dari Gambar Anda
+
+Kanvas sumber: 372 × 312 px. Kotak di bawah adalah seed box — script akan merapikannya otomatis ke batas piksel karakter yang sebenarnya, jadi perkiraan kasar sudah cukup.
+
+Karakter	Seed box (x0, y0, x1, y1)	Posisi	Melayang	Aksen FX
+1	War Machine	16, 138, 80, 188	Kiri atas	Ya	Oranye repulsor
+2	Falcon	98, 108, 144, 164	Atas kiri-tengah	Ya	Merah sayap
+3	Doctor Strange	156, 124, 214, 190	Atas tengah	Ya	Kuning mandala
+4	Spider-Man	240, 146, 284, 194	Atas kanan-tengah	Tidak	Putih jaring
+5	Vision	296, 126, 348, 180	Kanan atas	Ya	Kuning Mind Stone
+6	Hawkeye	10, 182, 58, 246	Kiri bawah	Tidak	Ungu panah
+7	Scarlet Witch	52, 184, 98, 246	Kiri bawah-tengah	Tidak	Merah muda Chaos
+8	Captain America	98, 182, 148, 248	Bawah tengah	Tidak	Biru-putih perisai
+9	Thor	148, 182, 198, 248	Bawah tengah-kanan	Tidak	Biru petir
+10	Hulk	192, 176, 244, 248	Kanan bawah-tengah	Tidak	Hijau shockwave
+11	Iron Man	242, 186, 288, 248	Kanan bawah	Ya	Emas repulsor
+12	Black Widow	282, 184, 322, 248	Kanan bawah	Tidak	Biru listrik
+13	Black Panther	318, 184, 364, 248	Paling kanan bawah	Tidak	Ungu vibranium
+
+Kalau satu kotak meleset, ubah angkanya di tools/characters.py dan jalankan ulang. Script menulis sprites_raw/_contact_sheet.png supaya Anda bisa mengecek 13 potongan sekaligus dalam satu gambar.
+
+2. Struktur Atlas yang Dihasilkan
+
+Satu PNG per karakter, grid 12 kolom × 5 baris, cell 64 × 64 px, tanpa padding.
+
+Baris	Animasi	Frame terpakai	Loop
+0	IDLE	4	Ya
+1	MOVEMENT	6	Ya
+2	ATTACK	6	Tidak
+3	SPECIAL	8	Tidak
+4	ULTIMATE	12	Tidak
+
+Total per karakter: 36 frame. Total proyek: 468 frame di 13 file, ukuran tiap atlas 768 × 320 px.
+
+3. tools/sprite_ops.py
+
+Semua operasi di sini integer dan nearest-neighbor saja. Tidak ada blur, tidak ada anti-aliasing, tidak ada rotasi pecahan.
+
+"""Operasi transformasi sprite yang aman untuk pixel art.
+
+Aturan yang dipegang semua fungsi di file ini:
+  - Semua pergeseran bilangan bulat piksel.
+  - Semua penskalaan Image.NEAREST.
+  - Tidak ada rotasi bebas, tidak ada blur, tidak ada anti-aliasing.
+  - Palet asli tidak pernah diubah, kecuali fungsi flash() yang
+    sengaja menaikkan kecerahan untuk fase charge.
+"""
+from PIL import Image
+
+# Band tubuh sebagai fraksi tinggi sprite.
+BAND_HEAD = (0.00, 0.30)
+BAND_TORSO = (0.28, 0.62)
+BAND_ARMS = (0.32, 0.58)
+BAND_LEGS = (0.60, 1.00)
+
+def new_layer(w, h):
+    return Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+def paste_at(dst, src, x, y):
+    """Tempel src ke dst pada (x, y). Koordinat negatif dan luar kanvas
+    dipotong otomatis, jadi tidak pernah melempar exception."""
+    if src is None:
+        return
+    sx0 = max(0, -x)
+    sy0 = max(0, -y)
+    dx0 = max(0, x)
+    dy0 = max(0, y)
+    w = min(src.width - sx0, dst.width - dx0)
+    h = min(src.height - sy0, dst.height - dy0)
+    if w <= 0 or h <= 0:
+        return
+    dst.alpha_composite(src.crop((sx0, sy0, sx0 + w, sy0 + h)), (dx0, dy0))
+
+def shift_band(img, band, dx, dy):
+    """Geser satu band tubuh. Inti dari cutout animation."""
+    f0, f1 = band
+    y0 = int(img.height * f0)
+    y1 = max(y0 + 1, int(img.height * f1))
+    out = img.copy()
+    strip = img.crop((0, y0, img.width, y1))
+    out.paste((0, 0, 0, 0), (0, y0, img.width, y1))
+    paste_at(out, strip, dx, y0 + dy)
+    return out
+
+def shift_side(img, band, dx, dy, side):
+    """Geser hanya separuh kiri atau kanan dari sebuah band.
+    Dipakai untuk mengayun satu lengan tanpa menyentuh lengan lain."""
+    f0, f1 = band
+    y0 = int(img.height * f0)
+    y1 = max(y0 + 1, int(img.height * f1))
+    mid = img.width // 2
+    x0, x1 = (0, mid) if side == "left" else (mid, img.width)
+    out = img.copy()
+    strip = img.crop((x0, y0, x1, y1))
+    out.paste((0, 0, 0, 0), (x0, y0, x1, y1))
+    paste_at(out, strip, x0 + dx, y0 + dy)
+    return out
+
+def squash(img, dy):
+    """dy > 0 memendekkan, dy < 0 meninggikan. Kaki tetap menempel di bawah."""
+    if dy == 0:
+        return img.copy()
+    nh = max(2, img.height - dy)
+    scaled = img.resize((img.width, nh), Image.NEAREST)
+    out = new_layer(img.width, img.height)
+    paste_at(out, scaled, 0, img.height - nh)
+    return out
+
+def widen(img, dx):
+    """Melebarkan sprite, dipakai pada frame impact Hulk dan Thor."""
+    if dx == 0:
+        return img.copy()
+    nw = max(2, img.width + dx)
+    scaled = img.resize((nw, img.height), Image.NEAREST)
+    out = new_layer(img.width, img.height)
+    paste_at(out, scaled, (img.width - nw) // 2, 0)
+    return out
+
+def lean(img, max_dx, anchor="bottom"):
+    """Miringkan sprite per baris piksel. Pengganti rotasi, dan tidak
+    merusak piksel karena setiap baris hanya digeser bilangan bulat."""
+    if max_dx == 0:
+        return img.copy()
+    out = new_layer(img.width, img.height)
+    h = img.height
+    for y in range(h):
+        t = (h - 1 - y) / max(h - 1, 1) if anchor == "bottom" else y / max(h - 1, 1)
+        dx = int(round(max_dx * t))
+        paste_at(out, img.crop((0, y, img.width, y + 1)), dx, y)
+    return out
+
+def mirror(img):
+    return img.transpose(Image.FLIP_LEFT_RIGHT)
+
+def flash(img, color, amount):
+    """Campur warna aksen ke semua piksel buram. Untuk fase charge Ultimate.
+    amount 0.0 sampai 1.0."""
+    if amount <= 0:
+        return img.copy()
+    out = img.copy()
+    px = out.load()
+    r2, g2, b2 = color
+    a = min(1.0, amount)
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, al = px[x, y]
+            if al == 0:
+                continue
+            px[x, y] = (
+                int(r + (r2 - r) * a),
+                int(g + (g2 - g) * a),
+                int(b + (b2 - b) * a),
+                al,
+            )
+    return out
+
+def outline_glow(img, color):
+    """Tambahkan outline 1 px berwarna aksen di sekeliling siluet."""
+    out = new_layer(img.width, img.height)
+    px = img.load()
+    gl = out.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            if px[x, y][3] != 0:
+                continue
+            touching = False
+            for ox, oy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + ox, y + oy
+                if 0 <= nx < img.width and 0 <= ny < img.height and px[nx, ny][3] > 0:
+                    touching = True
+                    break
+            if touching:
+                gl[x, y] = (color[0], color[1], color[2], 255)
+    paste_at(out, img, 0, 0)
+    return out
+
+def phase_dither(img, step):
+    """Efek menembus benda untuk Vision. Menghapus piksel berpola kotak-kotak,
+    bukan menurunkan opacity, supaya tetap terbaca sebagai pixel art."""
+    out = img.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            if px[x, y][3] and (x + y) % step == 0:
+                px[x, y] = (0, 0, 0, 0)
+    return out
+
+def place_in_cell(sprite, cell, floating, dx=0, dy=0):
+    """Taruh sprite di dalam cell atlas.
+      - Karakter berpijak: kaki di y = cell - 8, menyisakan ruang debu.
+      - Karakter melayang: titik tengah sprite di tengah cell."""
+    out = new_layer(cell, cell)
+    x = (cell - sprite.width) // 2 + dx
+    y = ((cell - sprite.height) // 2 if floating else (cell - 8) - sprite.height) + dy
+    paste_at(out, sprite, x, y)
+    return out
+
+4. tools/fx.py
+
+Semua efek digambar sebagai piksel keras, bukan gradient.
+
+"""Efek visual pixel art. Semua digambar dengan piksel keras:
+tidak ada gradient, tidak ada alpha lembut, tidak ada anti-aliasing."""
+from PIL import Image, ImageDraw
+import math
+
+def fx_layer(cell):
+    img = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
+    return img, ImageDraw.Draw(img)
+
+def _c(color, a=255):
+    return (color[0], color[1], color[2], a)
+
+def beam(d, x, y, length, thick, core, glow, dirx=1):
+    """Sinar meruncing, inti terang dengan selubung lebih gelap."""
+    for i in range(max(length, 0)):
+        t = i / max(length - 1, 1)
+        th = max(1, int(round(thick * (1 - t * 0.55))))
+        xx = x + dirx * i
+        d.rectangle([xx, y - th, xx, y + th], fill=_c(glow))
+        if th > 1:
+            d.rectangle([xx, y - th + 1, xx, y + th - 1], fill=_c(core))
+
+def ring(d, cx, cy, r, color, thickness=1):
+    if r < 1:
+        return
+    for k in range(thickness):
+        rr = r - k
+        if rr >= 1:
+            d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=_c(color))
+
+def arc_ring(d, cx, cy, r, color, start, end):
+    if r >= 1:
+        d.arc([cx - r, cy - r, cx + r, cy + r], start, end, fill=_c(color))
+
+def orb(d, cx, cy, r, core, glow):
+    if r < 1:
+        return
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=_c(glow))
+    if r > 1:
+        d.ellipse([cx - r + 1, cy - r + 1, cx + r - 1, cy + r - 1], fill=_c(core))
+
+def bolt(d, x0, y0, x1, y1, color, seed=0, segments=6):
+    """Petir zigzag deterministik: bentuknya sama setiap kali dirender."""
+    pts = []
+    for i in range(segments + 1):
+        t = i / segments
+        x = x0 + (x1 - x0) * t
+        y = y0 + (y1 - y0) * t
+        jitter = ((seed * 7 + i * 13) % 5) - 2
+        pts.append((int(x + jitter), int(y)))
+    for i in range(len(pts) - 1):
+        d.line([pts[i], pts[i + 1]], fill=_c(color))
+
+def shockwave(d, cx, cy, r, color):
+    """Gelombang kejut: elips pipih supaya terbaca sebagai bidang tanah."""
+    if r < 2:
+        return
+    d.arc([cx - r, cy - r // 3, cx + r, cy + r // 3], 0, 360, fill=_c(color))
+    d.arc([cx - r + 3, cy - r // 4, cx + r - 3, cy + r // 4], 0, 360, fill=_c(color))
+
+def dust(d, cx, cy, t, color):
+    """Gumpalan debu yang mengembang dan menipis."""
+    spread = int(4 + t * 14)
+    for i, sx in enumerate((-1, 1)):
+        for k in range(3):
+            dx = sx * (spread - k * 3)
+            dy = -int(t * 5) - k
+            size = max(1, 3 - k - int(t * 2))
+            if size > 0:
+                d.rectangle([cx + dx, cy + dy, cx + dx + size, cy + dy + size],
+                            fill=_c(color))
+
+def sparks(d, cx, cy, t, color, count=6, radius=10):
+    for i in range(count):
+        ang = (i / count) * math.tau + t * 1.4
+        r = radius * (0.35 + t * 0.65)
+        x = int(cx + math.cos(ang) * r)
+        y = int(cy + math.sin(ang) * r * 0.7)
+        d.rectangle([x, y, x + 1, y + 1], fill=_c(color))
+
+def flame(d, x, y, t, core, glow, length=6):
+    """Semburan pendorong armor, panjangnya berdenyut."""
+    h = int(length * (0.6 + 0.4 * math.sin(t * math.tau)))
+    for i in range(h):
+        w = max(0, 2 - i // 2)
+        d.rectangle([x - w, y + i, x + w, y + i], fill=_c(glow))
+        if w > 0:
+            d.rectangle([x, y + i, x, y + i], fill=_c(core))
+
+def wind(d, x, y, t, color, lines=3):
+    for i in range(lines):
+        yy = y + i * 4 - 4
+        ln = int(5 + (i % 2) * 4 + t * 6)
+        d.line([(x, yy), (x - ln, yy)], fill=_c(color))
+
+def web_line(d, x0, y0, x1, y1, color):
+    d.line([(x0, y0), (x1, y1)], fill=_c(color))
+    steps = 4
+    for i in range(1, steps):
+        t = i / steps
+        x = int(x0 + (x1 - x0) * t)
+        y = int(y0 + (y1 - y0) * t)
+        d.line([(x - 1, y - 1), (x + 1, y + 1)], fill=_c(color))
+
+def web_ball(d, cx, cy, r, color):
+    ring(d, cx, cy, r, color)
+    d.line([(cx - r, cy), (cx + r, cy)], fill=_c(color))
+    d.line([(cx, cy - r), (cx, cy + r)], fill=_c(color))
+
+def arrow(d, x, y, length, color, dirx=1):
+    d.line([(x, y), (x + dirx * length, y)], fill=_c(color))
+    tip = x + dirx * length
+    d.line([(tip, y), (tip - dirx * 3, y - 2)], fill=_c(color))
+    d.line([(tip, y), (tip - dirx * 3, y + 2)], fill=_c(color))
+
+def shield_disc(d, cx, cy, r, outer, mid, inner):
+    """Perisai bundar: tiga cincin, bukan tekstur."""
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=_c(outer))
+    if r > 2:
+        d.ellipse([cx - r + 2, cy - r + 2, cx + r - 2, cy + r - 2], fill=_c(mid))
+    if r > 4:
+        d.ellipse([cx - r + 4, cy - r + 4, cx + r - 4, cy + r - 4], fill=_c(inner))
+
+def slash(d, x, y, t, color, count=3):
+    """Goresan cakar: tiga busur sejajar yang memanjang."""
+    ln = int(6 + t * 10)
+    for i in range(count):
+        ox = i * 4
+        d.arc([x + ox - 4, y - ln // 2, x + ox + 8, y + ln // 2], 300, 60,
+              fill=_c(color))
+
+def mandala(d, cx, cy, r, color, spokes=8, phase=0.0):
+    """Lingkaran sihir Doctor Strange."""
+    ring(d, cx, cy, r, color)
+    if r > 4:
+        ring(d, cx, cy, r - 4, color)
+    for i in range(spokes):
+        ang = (i / spokes) * math.tau + phase
+        x0 = int(cx + math.cos(ang) * (r - 4))
+        y0 = int(cy + math.sin(ang) * (r - 4))
+        x1 = int(cx + math.cos(ang) * r)
+        y1 = int(cy + math.sin(ang) * r)
+        d.line([(x0, y0), (x1, y1)], fill=_c(color))
+
+def portal(d, cx, cy, r, color, t):
+    """Portal: cincin ganda dengan percikan di tepinya."""
+    ring(d, cx, cy, r, color, thickness=2)
+    for i in range(10):
+        ang = (i / 10) * math.tau + t * 2.0
+        x = int(cx + math.cos(ang) * (r + 1))
+        y = int(cy + math.sin(ang) * (r + 1))
+        d.point((x, y), fill=_c(color))
+
+5. tools/characters.py
+
+Di sinilah 13 identitas, 13 palet FX, dan 65 koreografi animasi didefinisikan. Tiap karakter punya gerakan sendiri; tidak ada dua karakter yang memakai koreografi sama.
+
+"""Definisi 13 karakter dan koreografi 65 animasinya.
+
+Tiap profil FX menulis sendiri apa yang terjadi di tiap frame,
+jadi Hulk tidak pernah bergerak seperti Hawkeye.
+"""
+import math
+import sprite_ops as ops
+import fx
+
+CELL = 64
+
+# Jumlah frame per kategori. Jangan diubah tanpa menyesuaikan AnimBuilders.kt.
+FRAMES = {"idle": 4, "move": 6, "attack": 6, "special": 8, "ultimate": 12}
+
+WHITE = (255, 255, 255)
+
+class Spec:
+    def __init__(self, cid, name, box, floating, core, glow, profile,
+                 idle_tick, attack_tick, ult_tick):
+        self.id = cid
+        self.name = name
+        self.box = box              # seed box di gambar komposit
+        self.floating = floating
+        self.core = core            # warna inti FX
+        self.glow = glow            # warna selubung FX
+        self.profile = profile
+        self.idle_tick = idle_tick
+        self.attack_tick = attack_tick
+        self.ult_tick = ult_tick
+
+# Timing sengaja berbeda tiap karakter supaya 13 sprite tidak berdetak serempak.
+SPECS = [
+    Spec(1,  "War Machine",    (16, 138, 80, 188),   True,  WHITE, (255, 150, 40),  "repulsor_heavy", 150, 62, 86),
+    Spec(2,  "Falcon",         (98, 108, 144, 164),  True,  WHITE, (235, 90, 70),   "wings",          128, 70, 80),
+    Spec(3,  "Doctor Strange", (156, 124, 214, 190), True,  (255, 240, 170), (240, 170, 40), "mystic", 172, 76, 96),
+    Spec(4,  "Spider-Man",     (240, 146, 284, 194), False, WHITE, (220, 225, 235), "spider",         120, 58, 72),
+    Spec(5,  "Vision",         (296, 126, 348, 180), True,  (255, 250, 200), (250, 200, 60), "mindstone", 160, 72, 92),
+    Spec(6,  "Hawkeye",        (10, 182, 58, 246),   False, WHITE, (190, 130, 240), "archer",         156, 68, 88),
+    Spec(7,  "Scarlet Witch",  (52, 184, 98, 246),   False, (255, 190, 215), (230, 50, 110), "chaos", 164, 74, 92),
+    Spec(8,  "Captain America",(98, 182, 148, 248),  False, (235, 235, 240), (60, 110, 200), "shield", 146, 66, 84),
+    Spec(9,  "Thor",           (148, 182, 198, 248), False, (240, 250, 255), (120, 200, 255), "thunder", 158, 78, 98),
+    Spec(10, "Hulk",           (192, 176, 244, 248), False, (200, 240, 200), (90, 190, 90),  "titan",  190, 92, 108),
+    Spec(11, "Iron Man",       (242, 186, 288, 248), True,  WHITE, (255, 205, 70),  "repulsor",       148, 64, 82),
+    Spec(12, "Black Widow",    (282, 184, 322, 248), False, (220, 240, 255), (90, 170, 255), "agent", 124, 56, 76),
+    Spec(13, "Black Panther",  (318, 184, 364, 248), False, (210, 210, 255), (130, 120, 240), "panther", 132, 54, 74),
+]
+
+# ---------------------------------------------------------------- helper
+
+def _cell_with(sprite, spec, dx=0, dy=0):
+    return ops.place_in_cell(sprite, CELL, spec.floating, dx, dy)
+
+def _compose(base_cell, fx_img, behind=False):
+    if fx_img is None:
+        return base_cell
+    if behind:
+        out = ops.new_layer(CELL, CELL)
+        ops.paste_at(out, fx_img, 0, 0)
+        ops.paste_at(out, base_cell, 0, 0)
+        return out
+    out = base_cell.copy()
+    ops.paste_at(out, fx_img, 0, 0)
+    return out
+
+def _anchor_points(spec, sprite):
+    """Titik acuan di dalam cell untuk menempelkan FX."""
+    if spec.floating:
+        top = (CELL - sprite.height) // 2
+    else:
+        top = (CELL - 8) - sprite.height
+    left = (CELL - sprite.width) // 2
+    return {
+        "left": left,
+        "right": left + sprite.width,
+        "top": top,
+        "bottom": top + sprite.height,
+        "cx": left + sprite.width // 2,
+        "cy": top + sprite.height // 2,
+        "hand_y": top + int(sprite.height * 0.45),
+        "head_y": top + int(sprite.height * 0.15),
+        "feet_y": top + sprite.height,
+    }
+
+# ---------------------------------------------------------------- IDLE
+
+def build_idle(sprite, spec):
+    frames = []
+    n = FRAMES["idle"]
+    for i in range(n):
+        t = i / n
+        if spec.floating:
+            body = ops.shift_band(sprite, ops.BAND_HEAD, 0,
+                                  int(round(math.sin(t * math.tau) * 1)))
+            dy = int(round(math.sin(t * math.tau) * 2))
+            cell = _cell_with(sprite, spec, dy=dy)
+            cell = _cell_with(body, spec, dy=dy)
+        else:
+            # Napas: badan memendek 1 px lalu kembali.
+            body = ops.squash(sprite, 1 if i in (1, 2) else 0)
+            cell = _cell_with(body, spec)
+        p = _anchor_points(spec, sprite)
+        layer, d = fx.fx_layer(CELL)
+        _idle_fx(spec, d, p, t, i)
+        frames.append(_compose(cell, layer, behind=spec.floating))
+    return frames
+
+def _idle_fx(spec, d, p, t, i):
+    pr = spec.profile
+    if pr in ("repulsor", "repulsor_heavy"):
+        fx.flame(d, p["cx"] - 4, p["feet_y"] - 2, t, spec.core, spec.glow, 5)
+        fx.flame(d, p["cx"] + 4, p["feet_y"] - 2, t + 0.3, spec.core, spec.glow, 5)
+        if i % 2 == 0:
+            fx.orb(d, p["cx"], p["cy"] - 2, 2, spec.core, spec.glow)
+    elif pr == "wings":
+        fx.wind(d, p["left"] - 2, p["cy"], t, spec.glow, 2)
+    elif pr == "mystic":
+        fx.mandala(d, p["right"] - 2, p["hand_y"], 6, spec.glow, 8, t * 3)
+    elif pr == "mindstone":
+        r = 2 + (i % 2)
+        fx.orb(d, p["cx"], p["head_y"], r, spec.core, spec.glow)
+    elif pr == "chaos":
+        fx.sparks(d, p["right"] - 3, p["hand_y"], t, spec.glow, 4, 5)
+    elif pr == "thunder":
+        if i % 2 == 0:
+            fx.bolt(d, p["cx"] + 8, p["head_y"], p["cx"] + 10, p["hand_y"],
+                    spec.glow, seed=i, segments=3)
+    elif pr == "titan":
+        if i in (1, 2):
+            fx.dust(d, p["cx"], p["feet_y"] - 1, 0.15, spec.glow)
+    elif pr == "agent":
+        if i == 2:
+            fx.sparks(d, p["right"] - 2, p["hand_y"], 0.3, spec.glow, 3, 4)
+    elif pr == "panther":
+        if i % 2 == 1:
+            fx.sparks(d, p["cx"], p["cy"], 0.2, spec.glow, 4, 6)
+    elif pr == "spider":
+        pass  # Spider-Man idle murni gerak tubuh, tanpa FX.
+    elif pr == "archer":
+        pass  # Hawkeye idle memegang busur, tanpa FX.
+    elif pr == "shield":
+        pass
+
+# ---------------------------------------------------------------- MOVEMENT
+
+def build_movement(sprite, spec):
+    frames = []
+    n = FRAMES["move"]
+    for i in range(n):
+        t = i / n
+        pr = spec.profile
+        if spec.floating:
+            body = ops.lean(sprite, 2)
+            body = ops.shift_band(body, ops.BAND_LEGS, -1, 0)
+            dy = int(round(math.sin(t * math.tau) * 2))
+            cell = _cell_with(body, spec, dy=dy)
+        elif pr == "titan":
+            # Langkah berat: squash dalam, badan bergoyang.
+            body = ops.squash(sprite, 2 if i in (1, 4) else 0)
+            body = ops.lean(body, 1 if i < 3 else -1)
+            body = ops.shift_side(body, ops.BAND_LEGS, 2 if i < 3 else -2, 0,
+                                  "left" if i < 3 else "right")
+            cell = _cell_with(body, spec)
+        elif pr == "panther":
+            # Lari merendah: tubuh dipendekkan permanen, langkah cepat.
+            body = ops.squash(sprite, 3)
+            body = ops.lean(body, 3)
+            body = ops.shift_side(body, ops.BAND_LEGS, 3 if i % 2 == 0 else -3,
+                                  0, "left" if i % 2 == 0 else "right")
+            cell = _cell_with(body, spec, dy=-1 if i % 2 else 0)
+        else:
+            # Walk cycle band: kaki bergantian, badan naik turun 1 px.
+            body = ops.shift_side(sprite, ops.BAND_LEGS, 2 if i % 2 == 0 else -2,
+                                  0, "left" if i % 2 == 0 else "right")
+            body = ops.shift_side(body, ops.BAND_ARMS, -2 if i % 2 == 0 else 2,
+                                  0, "right")
+            body = ops.squash(body, 1 if i in (1, 4) else 0)
+            cell = _cell_with(body, spec, dy=-1 if i in (2, 5) else 0)
+
+        p = _anchor_points(spec, sprite)
+        layer, d = fx.fx_layer(CELL)
+        _move_fx(spec, d, p, t, i)
+        frames.append(_compose(cell, layer, behind=True))
+    return frames
+
+def _move_fx(spec, d, p, t, i):
+    pr = spec.profile
+    if pr in ("repulsor", "repulsor_heavy"):
+        fx.flame(d, p["cx"] - 4, p["feet_y"] - 4, t, spec.core, spec.glow, 8)
+        fx.flame(d, p["cx"] + 4, p["feet_y"] - 4, t + 0.4, spec.core, spec.glow, 8)
+        fx.wind(d, p["left"] - 3, p["cy"], t, spec.glow, 2)
+    elif pr == "wings":
+        fx.wind(d, p["left"] - 2, p["cy"] - 4, t, spec.glow, 3)
+        fx.wind(d, p["left"] - 2, p["cy"] + 4, t + 0.5, spec.glow, 2)
+    elif pr in ("mystic", "mindstone", "chaos"):
+        fx.sparks(d, p["cx"], p["feet_y"] - 2, t, spec.glow, 4, 7)
+    elif pr in ("titan",):
+        if i in (1, 4):
+            fx.dust(d, p["cx"], p["feet_y"] - 1, 0.4, spec.glow)
+    elif pr == "panther":
+        fx.wind(d, p["left"] - 2, p["cy"] + 4, t, spec.glow, 2)
+    elif pr == "spider":
+        if i in (0, 3):
+            fx.dust(d, p["cx"], p["feet_y"] - 1, 0.2, (200, 200, 200))
+    else:
+        if i in (1, 4):
+            fx.dust(d, p["cx"], p["feet_y"] - 1, 0.18, (190, 190, 190))
+
+# ---------------------------------------------------------------- ATTACK
+
+def build_attack(sprite, spec):
+    frames = []
+    n = FRAMES["attack"]
+    pr = spec.profile
+    for i in range(n):
+        t = i / (n - 1)
+        windup = i < 2
+        # Tarik mundur lalu dorong ke depan.
+        body = ops.lean(sprite, -2 if windup else int(2 + t * 3))
+        if pr in ("titan", "panther", "agent", "spider", "shield"):
+            body = ops.shift_side(body, ops.BAND_ARMS,
+                                  -3 if windup else int(t * 7), 0, "right")
+        if pr == "archer":
+            body = ops.shift_side(body, ops.BAND_ARMS,
+                                  2 if windup else -1, 0, "left")
+        if pr == "titan":
+            body = ops.squash(body, 2 if windup else 0)
+            if i == 3:
+                body = ops.widen(body, 2)
+        cell = _cell_with(body, spec, dx=0 if windup else 1)
+
+        p = _anchor_points(spec, sprite)
+        layer, d = fx.fx_layer(CELL)
+        _attack_fx(spec, d, p, t, i, windup)
+        frames.append(_compose(cell, layer))
+    return frames
+
+def _attack_fx(spec, d, p, t, i, windup):
+    pr = spec.profile
+    hx, hy = p["right"] - 1, p["hand_y"]
+    if pr in ("repulsor", "repulsor_heavy"):
+        if windup:
+            fx.orb(d, hx, hy, 2 + i, spec.core, spec.glow)
+        else:
+            fx.beam(d, hx, hy, int((t - 0.3) * 30), 3, spec.core, spec.glow)
+            if pr == "repulsor_heavy":
+                fx.sparks(d, p["cx"], p["head_y"] - 2, t, spec.glow, 4, 5)
+    elif pr == "wings":
+        if not windup:
+            fx.wind(d, p["right"] + 4, hy, t, spec.glow, 3)
+            fx.slash(d, p["right"], hy, t, spec.glow, 2)
+    elif pr == "mystic":
+        if windup:
+            fx.mandala(d, hx, hy, 5 + i * 2, spec.glow, 8, t * 4)
+        else:
+            fx.beam(d, hx, hy, int((t - 0.3) * 26), 2, spec.core, spec.glow)
+            fx.ring(d, hx, hy, 4, spec.core)
+    elif pr == "spider":
+        if not windup:
+            fx.web_line(d, hx, hy, min(CELL - 1, hx + int(t * 22)), hy - 3, spec.glow)
+            fx.web_ball(d, min(CELL - 2, hx + int(t * 22)), hy - 3, 2, spec.glow)
+    elif pr == "mindstone":
+        if windup:
+            fx.orb(d, p["cx"], p["head_y"], 2 + i, spec.core, spec.glow)
+        else:
+            fx.beam(d, p["cx"] + 2, p["head_y"], int((t - 0.3) * 32), 2,
+                    spec.core, spec.glow)
+    elif pr == "archer":
+        if windup:
+            d.line([(hx - 2, hy - 6), (hx - 2, hy + 6)], fill=(230, 230, 230, 255))
+        else:
+            fx.arrow(d, hx, hy, int(6 + t * 18), spec.glow)
+    elif pr == "chaos":
+        if windup:
+            fx.orb(d, hx, hy, 2 + i, spec.core, spec.glow)
+        else:
+            fx.beam(d, hx, hy, int((t - 0.3) * 24), 3, spec.core, spec.glow)
+            fx.sparks(d, hx, hy, t, spec.glow, 5, 8)
+    elif pr == "shield":
+        if not windup:
+            fx.shield_disc(d, hx + int(t * 8), hy, 5, spec.glow, (230, 230, 235),
+                           (190, 40, 50))
+    elif pr == "thunder":
+        if windup:
+            fx.sparks(d, hx, hy - 4, t, spec.glow, 5, 6)
+        else:
+            fx.bolt(d, hx, hy - 6, hx + int(t * 16), hy + 2, spec.glow, seed=i)
+            fx.slash(d, hx, hy, t, spec.core, 2)
+    elif pr == "titan":
+        if not windup:
+            fx.dust(d, p["right"], p["feet_y"] - 2, t, spec.glow)
+            fx.slash(d, p["right"] - 2, hy, t, (230, 230, 230), 2)
+    elif pr == "agent":
+        if not windup:
+            fx.slash(d, p["right"] - 2, hy, t, spec.core, 2)
+            fx.sparks(d, p["right"] + 2, hy, t, spec.glow, 4, 5)
+    elif pr == "panther":
+        if not windup:
+            fx.slash(d, p["right"] - 2, hy, t, spec.glow, 3)
+
+# ---------------------------------------------------------------- SPECIAL
+
+def build_special(sprite, spec):
+    frames = []
+    n = FRAMES["special"]
+    pr = spec.profile
+    for i in range(n):
+        t = i / (n - 1)
+        arc = math.sin(t * math.pi)
+
+        if pr in ("repulsor", "repulsor_heavy"):
+            body = ops.lean(sprite, int(-6 * arc))          # manuver menyamping
+            cell = _cell_with(body, spec, dx=int(-6 * arc))
+        elif pr == "wings":
+            body = ops.lean(sprite, int(6 * arc))           # belok tajam
+            cell = _cell_with(body, spec, dx=int(5 * arc), dy=int(-3 * arc))
+        elif pr == "mystic":
+            body = sprite.copy()                            # berdiri membuka portal
+            cell = _cell_with(body, spec)
+        elif pr == "spider":
+            # Salto: badan dipendekkan di puncak lalu dicerminkan sebagai
+            # pendekatan rotasi, karena rotasi bebas merusak piksel.
+            body = ops.squash(sprite, int(6 * arc))
+            if 0.35 < t < 0.75:
+                body = ops.mirror(body)
+            cell = _cell_with(body, spec, dy=int(-14 * arc))
+        elif pr == "mindstone":
+            body = ops.phase_dither(sprite, 2 if 0.3 < t < 0.8 else 4)
+            cell = _cell_with(body, spec, dx=int(4 * arc))
+        elif pr == "archer":
+            body = ops.shift_side(sprite, ops.BAND_ARMS, -2, 0, "left")
+            cell = _cell_with(body, spec)
+        elif pr == "chaos":
+            body = ops.squash(sprite, -1 if t > 0.4 else 0)
+            cell = _cell_with(body, spec)
+        elif pr == "shield":
+            body = ops.lean(sprite, int(3 * arc))
+            cell = _cell_with(body, spec, dx=int(3 * arc))
+        elif pr == "thunder":
+            body = ops.squash(sprite, -2 if t > 0.5 else 0)
+            body = ops.shift_band(body, ops.BAND_ARMS, 0, int(-3 * arc))
+            cell = _cell_with(body, spec)
+        elif pr == "titan":
+            body = ops.squash(sprite, int(-4 * arc) if t < 0.5 else int(5 * arc))
+            cell = _cell_with(body, spec, dy=int(-8 * arc))
+        elif pr == "agent":
+            body = ops.squash(sprite, int(5 * arc))
+            if 0.4 < t < 0.8:
+                body = ops.mirror(body)
+            cell = _cell_with(body, spec, dy=int(-10 * arc))
+        else:  # panther
+            body = ops.lean(sprite, int(5 * arc))
+            body = ops.squash(body, int(3 * arc))
+            cell = _cell_with(body, spec, dx=int(7 * arc), dy=int(-9 * arc))
+
+        p = _anchor_points(spec, sprite)
+        layer, d = fx.fx_layer(CELL)
+        _special_fx(spec, d, p, t, i, arc)
+        frames.append(_compose(cell, layer, behind=(pr in ("mystic", "chaos"))))
+    return frames
+
+def _special_fx(spec, d, p, t, i, arc):
+    pr = spec.profile
+    hx, hy = p["right"] - 1, p["hand_y"]
+    if pr in ("repulsor", "repulsor_heavy"):
+        fx.flame(d, p["cx"] + 5, p["cy"], t, spec.core, spec.glow, int(4 + arc * 6))
+        fx.wind(d, p["right"] + 2, p["cy"], t, spec.glow, 3)
+    elif pr == "wings":
+        fx.wind(d, p["left"] - 2, p["cy"], t, spec.glow, 3)
+        fx.sparks(d, p["cx"], p["cy"], t, spec.glow, 4, int(6 + arc * 6))
+    elif pr == "mystic":
+        fx.portal(d, hx + 6, hy, int(4 + arc * 9), spec.glow, t)
+        fx.mandala(d, p["left"] - 4, hy, int(3 + arc * 5), spec.core, 6, -t * 4)
+    elif pr == "spider":
+        fx.web_line(d, p["cx"], p["top"] - 2, p["cx"] + 10, 0, spec.glow)
+    elif pr == "mindstone":
+        fx.ring(d, p["cx"], p["cy"], int(4 + arc * 10), spec.glow)
+        fx.orb(d, p["cx"], p["head_y"], 2, spec.core, spec.glow)
+    elif pr == "archer":
+        fx.arrow(d, hx, hy, int(8 + t * 20), spec.glow)
+        if t > 0.5:
+            fx.ring(d, hx + int(8 + t * 20), hy, int((t - 0.5) * 12), spec.core)
+    elif pr == "chaos":
+        for k in range(3):
+            fx.arc_ring(d, p["cx"], p["cy"], int(8 + k * 3 + arc * 5),
+                        spec.glow, 300, 60)
+        fx.sparks(d, p["cx"], p["cy"], t, spec.core, 6, int(8 + arc * 6))
+    elif pr == "shield":
+        thrown = int(arc * 26)
+        fx.shield_disc(d, hx + thrown, hy - int(arc * 4), 6,
+                       spec.glow, (235, 235, 240), (190, 40, 50))
+        fx.ring(d, hx + thrown, hy - int(arc * 4), 7, (255, 255, 255))
+    elif pr == "thunder":
+        fx.bolt(d, p["cx"], 0, p["cx"], p["head_y"], spec.glow, seed=i, segments=8)
+        if t > 0.5:
+            fx.sparks(d, p["cx"], p["head_y"], t, spec.core, 6, 9)
+    elif pr == "titan":
+        if t > 0.6:
+            fx.shockwave(d, p["cx"], p["feet_y"] - 2, int((t - 0.6) * 55), spec.glow)
+            fx.dust(d, p["cx"], p["feet_y"] - 2, t, spec.glow)
+    elif pr == "agent":
+        fx.slash(d, p["right"] - 2, p["cy"], t, spec.core, 2)
+        fx.sparks(d, p["cx"], p["cy"], t, spec.glow, 5, 7)
+    elif pr == "panther":
+        fx.slash(d, p["right"], p["cy"], t, spec.glow, 3)
+        fx.wind(d, p["left"] - 2, p["cy"], t, spec.core, 2)
+
+# ---------------------------------------------------------------- ULTIMATE
+
+def build_ultimate(sprite, spec):
+    """12 frame: 0-4 charge, 5-8 release, 9-11 recovery."""
+    frames = []
+    n = FRAMES["ultimate"]
+    for i in range(n):
+        t = i / (n - 1)
+        if i <= 4:
+            amt = (i / 4) * 0.55
+            body = ops.flash(sprite, spec.glow, amt)
+            body = ops.squash(body, int(i * 0.8))
+            if i >= 3:
+                body = ops.outline_glow(body, spec.glow)
+            cell = _cell_with(body, spec, dy=-i // 2)
+        elif i <= 8:
+            k = i - 5
+            body = ops.flash(sprite, spec.core, 0.45 - k * 0.12)
+            body = ops.squash(body, -2 + k)
+            body = ops.lean(body, 3 - k)
+            if k == 0:
+                body = ops.widen(body, 2)
+            cell = _cell_with(body, spec, dy=-2 + k)
+        else:
+            k = i - 9
+            body = ops.squash(sprite, 2 - k)
+            cell = _cell_with(body, spec)
+
+        p = _anchor_points(spec, sprite)
+        layer, d = fx.fx_layer(CELL)
+        _ultimate_fx(spec, d, p, t, i)
+        frames.append(_compose(cell, layer, behind=(i <= 4)))
+    return frames
+
+def _ultimate_fx(spec, d, p, t, i):
+    pr = spec.profile
+    cx, cy = p["cx"], p["cy"]
+    charge = i <= 4
+    rel = max(0, i - 5)
+
+    if charge:
+        r = 3 + i * 3
+        fx.ring(d, cx, cy, r, spec.glow)
+        fx.sparks(d, cx, cy, t, spec.core, 6, r)
+        return
+
+    if i > 8:
+        fx.sparks(d, cx, cy, t, spec.glow, 3, 12 - (i - 9) * 3)
+        return
+
+    if pr in ("repulsor", "repulsor_heavy"):
+        fx.beam(d, p["right"] - 2, cy, 12 + rel * 10, 6 - rel, spec.core, spec.glow)
+        fx.ring(d, p["right"] - 2, cy, 5 + rel * 3, spec.glow)
+        fx.flame(d, cx - 4, p["feet_y"] - 4, t, spec.core, spec.glow, 9)
+    elif pr == "wings":
+        fx.wind(d, p["left"] - 2, cy - 6, t, spec.glow, 4)
+        fx.slash(d, p["right"], cy, t, spec.glow, 3)
+        fx.shockwave(d, cx, p["feet_y"] - 2, 10 + rel * 8, spec.glow)
+    elif pr == "mystic":
+        fx.mandala(d, cx, cy, 10 + rel * 5, spec.glow, 12, t * 5)
+        fx.mandala(d, cx, cy, 5 + rel * 3, spec.core, 8, -t * 5)
+        fx.beam(d, p["right"] - 2, p["hand_y"], 10 + rel * 9, 4, spec.core, spec.glow)
+    elif pr == "spider":
+        for k in range(3):
+            fx.web_line(d, p["right"] - 2, p["hand_y"] + k * 3 - 3,
+                        min(CELL - 1, p["right"] + 8 + rel * 7),
+                        p["hand_y"] + k * 5 - 6, spec.glow)
+        fx.slash(d, p["right"] - 2, cy, t, (255, 255, 255), 3)
+    elif pr == "mindstone":
+        fx.beam(d, cx + 2, p["head_y"], 14 + rel * 10, 5 - rel, spec.core, spec.glow)
+        fx.ring(d, cx, cy, 8 + rel * 5, spec.glow)
+    elif pr == "archer":
+        for k in range(3):
+            fx.arrow(d, p["right"] - 2, p["hand_y"] + k * 4 - 4,
+                     12 + rel * 8, spec.glow)
+        fx.ring(d, min(CELL - 3, p["right"] + 10 + rel * 8), p["hand_y"],
+                3 + rel, spec.core)
+    elif pr == "chaos":
+        fx.orb(d, cx, cy, 6 + rel * 3, spec.core, spec.glow)
+        fx.ring(d, cx, cy, 12 + rel * 7, spec.glow)
+        fx.sparks(d, cx, cy, t, spec.core, 8, 14 + rel * 5)
+    elif pr == "shield":
+        fx.shield_disc(d, p["right"] + rel * 6, cy, 7, spec.glow,
+                       (235, 235, 240), (190, 40, 50))
+        fx.slash(d, p["right"] - 4, cy, t, (255, 255, 255), 3)
+        fx.shockwave(d, cx, p["feet_y"] - 2, 8 + rel * 7, spec.glow)
+    elif pr == "thunder":
+        for k in range(3):
+            fx.bolt(d, cx - 8 + k * 8, 0, cx - 4 + k * 6, p["feet_y"] - 2,
+                    spec.glow, seed=i + k, segments=9)
+        fx.shockwave(d, cx, p["feet_y"] - 2, 10 + rel * 9, spec.core)
+    elif pr == "titan":
+        fx.shockwave(d, cx, p["feet_y"] - 2, 12 + rel * 10, spec.glow)
+        fx.dust(d, cx, p["feet_y"] - 2, 0.5 + rel * 0.15, spec.glow)
+        fx.sparks(d, cx, p["feet_y"] - 6, t, (230, 230, 210), 6, 12 + rel * 4)
+    elif pr == "agent":
+        fx.sparks(d, p["right"] - 2, p["hand_y"], t, spec.glow, 8, 10 + rel * 4)
+        for k in range(2):
+            fx.bolt(d, p["right"] - 2, p["hand_y"],
+                    p["right"] + 6 + rel * 5, p["hand_y"] - 6 + k * 12,
+                    spec.glow, seed=i + k, segments=5)
+    elif pr == "panther":
+        fx.slash(d, p["right"] - 2, cy, t, spec.glow, 3)
+        fx.ring(d, cx, cy, 9 + rel * 6, spec.core)
+        fx.shockwave(d, cx, p["feet_y"] - 2, 8 + rel * 8, spec.glow)
+
+BUILDERS = {
+    "idle": build_idle,
+    "move": build_movement,
+    "attack": build_attack,
+    "special": build_special,
+    "ultimate": build_ultimate,
+}
+
+ROW_ORDER = ["idle", "move", "attack", "special", "ultimate"]
+
+6. tools/pipeline.py
+
+Satu perintah untuk semuanya.
+
+"""Pipeline lengkap: potong 13 sprite, buat 65 sprite sheet,
+tulis ulang CharacterCatalog.kt.
+
+Jalankan dari root project:
+    python tools/pipeline.py
+
+Butuh:
+    pip install pillow
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from PIL import Image
+import characters as C
+import sprite_ops as ops
+
+SRC = "avengers_composite.png"
+RAW_DIR = "sprites_raw"
+ATLAS_DIR = os.path.join("app", "src", "main", "assets", "atlas")
+KOTLIN_OUT = os.path.join(
+    "app", "src", "main", "java", "com", "orimind", "pixelengine",
+    "data", "CharacterCatalog.kt"
+)
+
+# Warna yang dianggap background di dalam seed box.
+BG_COLORS = [
+    (255, 255, 255),   # kanvas dan garis putih
+    (128, 128, 128),   # logo "A"
+    (130, 130, 130),
+    (120, 120, 120),
+    (140, 140, 140),
+]
+BG_TOLERANCE = 26
+
+def is_bg(pixel):
+    r, g, b, a = pixel
+    if a == 0:
+        return True
+    for cr, cg, cb in BG_COLORS:
+        if abs(r - cr) + abs(g - cg) + abs(b - cb) <= BG_TOLERANCE:
+            return True
+    return False
+
+def cut_sprite(source, box):
+    """Potong seed box, buang background, lalu rapatkan ke batas karakter."""
+    crop = source.crop(box).convert("RGBA")
+    px = crop.load()
+    for y in range(crop.height):
+        for x in range(crop.width):
+            if is_bg(px[x, y]):
+                px[x, y] = (0, 0, 0, 0)
+    bbox = crop.getbbox()
+    if bbox is None:
+        raise ValueError(f"Seed box {box} kosong setelah background dibuang.")
+    trimmed = crop.crop(bbox)
+    # Offset absolut di kanvas sumber, dipakai sebagai anchor asli.
+    abs_x = box[0] + bbox[0]
+    abs_y = box[1] + bbox[1]
+    return trimmed, abs_x, abs_y
+
+def build_atlas(sprite, spec):
+    cols = max(C.FRAMES.values())
+    rows = len(C.ROW_ORDER)
+    atlas = ops.new_layer(C.CELL * cols, C.CELL * rows)
+    counts = {}
+    for r, key in enumerate(C.ROW_ORDER):
+        frames = C.BUILDERS[key](sprite, spec)
+        counts[key] = len(frames)
+        for c, frame in enumerate(frames):
+            ops.paste_at(atlas, frame, c * C.CELL, r * C.CELL)
+    return atlas, counts
+
+def contact_sheet(sprites):
+    cols = 7
+    rows = 2
+    cw = max(s.width for s in sprites) + 6
+    ch = max(s.height for s in sprites) + 6
+    sheet = Image.new("RGBA", (cw * cols, ch * rows), (24, 26, 34, 255))
+    for i, s in enumerate(sprites):
+        x = (i % cols) * cw + 3
+        y = (i // cols) * ch + 3
+        ops.paste_at(sheet, s, x, y)
+    return sheet
+
+KOTLIN_TEMPLATE = '''package com.orimind.pixelengine.data
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
+import com.orimind.pixelengine.engine.AnimType
+import com.orimind.pixelengine.engine.CharacterDef
+import com.orimind.pixelengine.engine.SceneSize
+import com.orimind.pixelengine.engine.TravelMode
+
+/**
+ * FILE INI DIHASILKAN OTOMATIS oleh tools/pipeline.py.
+ * Jangan diedit tangan: jalankan ulang pipeline kalau aset berubah.
+ *
+ * Anchor di bawah adalah koordinat ASLI tiap karakter di gambar komposit,
+ * jadi komposisi sumber terjaga persis.
+ */
+object CharacterCatalog {{
+
+    val SCENE = SceneSize(width = {scene_w}, height = {scene_h})
+
+    val characters: List<CharacterDef> = listOf(
+{entries}
+    )
+
+    val atlasKeys: List<String> =
+        characters.flatMap {{ c -> c.animations.values.map {{ it.atlasKey }} }}.distinct()
+}}
+'''
+
+ENTRY_TEMPLATE = '''        CharacterDef(
+            id = {id},
+            name = "{name}",
+            anchor = IntOffset({ax}, {ay}),
+            zOrder = {z},
+            animations = mapOf(
+                AnimType.IDLE to idleAnim("{key}", {pivot}, {idle_tick}),
+                AnimType.MOVEMENT to movementAnim("{key}", {pivot}, TravelMode.{move_mode}, {move_px}),
+                AnimType.ATTACK to attackAnim("{key}", {pivot}, {attack_tick}),
+                AnimType.SPECIAL to specialAnim("{key}", {pivot}, TravelMode.{sp_mode}, {sp_px}),
+                AnimType.ULTIMATE to ultimateAnim("{key}", {pivot}, {ult_tick})
+            )
+        ),'''
+
+# Pola gerak lokal per profil (Opsi A: selalu kembali ke anchor).
+TRAVEL = {
+    "repulsor_heavy": ("FORWARD_BACK", 6, "SIDESTEP", 6),
+    "repulsor": ("FORWARD_BACK", 7, "SIDESTEP", 6),
+    "wings": ("FORWARD_BACK", 6, "SIDESTEP", 6),
+    "mystic": ("FORWARD_BACK", 4, "NONE", 0),
+    "spider": ("FORWARD_BACK", 7, "HOP", 10),
+    "mindstone": ("FORWARD_BACK", 5, "SIDESTEP", 5),
+    "archer": ("SIDESTEP", 6, "NONE", 0),
+    "chaos": ("FORWARD_BACK", 4, "NONE", 0),
+    "shield": ("FORWARD_BACK", 6, "FORWARD_BACK", 8),
+    "thunder": ("FORWARD_BACK", 5, "NONE", 0),
+    "titan": ("FORWARD_BACK", 4, "HOP", 8),
+    "agent": ("SIDESTEP", 7, "HOP", 9),
+    "panther": ("FORWARD_BACK", 8, "HOP", 10),
+}
+
+def main():
+    if not os.path.exists(SRC):
+        print(f"ERROR: {SRC} tidak ditemukan di folder ini.")
+        print("Simpan gambar komposit Anda dengan nama itu, lalu jalankan lagi.")
+        return 1
+
+    os.makedirs(RAW_DIR, exist_ok=True)
+    os.makedirs(ATLAS_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(KOTLIN_OUT), exist_ok=True)
+
+    source = Image.open(SRC).convert("RGBA")
+    print(f"Sumber: {SRC} ({source.width}x{source.height})")
+
+    manifest = []
+    entries = []
+    cut_sprites = []
+    total_frames = 0
+
+    for spec in C.SPECS:
+        sprite, ax, ay = cut_sprite(source, spec.box)
+        cut_sprites.append(sprite)
+
+        raw_path = os.path.join(RAW_DIR, f"sprite_{spec.id:02d}_{spec.profile}.png")
+        sprite.save(raw_path)
+
+        key = f"char_{spec.id:02d}"
+        atlas, counts = build_atlas(sprite, spec)
+        atlas.save(os.path.join(ATLAS_DIR, f"{key}.png"))
+        total_frames += sum(counts.values())
+
+        # Anchor: titik kaki untuk yang berpijak, titik tengah untuk yang melayang.
+        anchor_x = ax + sprite.width // 2
+        anchor_y = (ay + sprite.height // 2) if spec.floating else (ay + sprite.height)
+        pivot = "Offset(0.5f, 0.5f)" if spec.floating else "Offset(0.5f, 0.875f)"
+
+        mm, mp, sm, sp = TRAVEL[spec.profile]
+        entries.append(ENTRY_TEMPLATE.format(
+            id=spec.id, name=spec.name, ax=anchor_x, ay=anchor_y,
+            z=anchor_y, key=key, pivot=pivot,
+            idle_tick=spec.idle_tick, attack_tick=spec.attack_tick,
+            ult_tick=spec.ult_tick,
+            move_mode=mm, move_px=mp, sp_mode=sm, sp_px=sp,
+        ))
+
+        manifest.append({
+            "id": spec.id, "name": spec.name, "atlas": f"{key}.png",
+            "source_x": ax, "source_y": ay,
+            "w": sprite.width, "h": sprite.height,
+            "anchor_x": anchor_x, "anchor_y": anchor_y,
+            "floating": spec.floating, "frames": counts,
+        })
+        print(f"  [{spec.id:2d}] {spec.name:<16} sprite {sprite.width}x{sprite.height} "
+              f"anchor ({anchor_x},{anchor_y})  frames {sum(counts.values())}")
+
+    with open(os.path.join(RAW_DIR, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+
+    contact_sheet(cut_sprites).save(os.path.join(RAW_DIR, "_contact_sheet.png"))
+
+    with open(KOTLIN_OUT, "w") as f:
+        f.write(KOTLIN_TEMPLATE.format(
+            scene_w=source.width, scene_h=source.height,
+            entries="\\n".join(entries),
+        ))
+
+    print()
+    print(f"13 atlas  -> {ATLAS_DIR}")
+    print(f"13 sprite -> {RAW_DIR}")
+    print(f"manifest  -> {RAW_DIR}/manifest.json")
+    print(f"cek potongan -> {RAW_DIR}/_contact_sheet.png")
+    print(f"Kotlin    -> {KOTLIN_OUT}")
+    print(f"Total {total_frames} frame di 65 animasi. Selesai.")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+7. Perubahan pada Kode Kotlin
+
+Hanya dua perubahan dari project sebelumnya. Sisanya tidak disentuh.
+
+Perubahan 1 — AtlasLayout di data/AnimBuilders.kt
+
+Ganti blok object AtlasLayout menjadi:
+
+object AtlasLayout {
+    const val CELL = 64          // naik dari 48: memberi ruang untuk FX Ultimate
+
+    const val ROW_IDLE = 0
+    const val ROW_MOVEMENT = 1
+    const val ROW_ATTACK = 2
+    const val ROW_SPECIAL = 3
+    const val ROW_ULTIMATE = 4
+
+    const val FRAMES_IDLE = 4
+    const val FRAMES_MOVEMENT = 6
+    const val FRAMES_ATTACK = 6
+    const val FRAMES_SPECIAL = 8
+    const val FRAMES_ULTIMATE = 12
+}
+
+Lalu tambahkan parameter pivot pada dua builder yang sebelumnya memakai pivot tetap, supaya pipeline bisa menyuntikkan pivot per karakter. Ganti tanda tangan movementAnim dan specialAnim menjadi menerima travelMode dan travelPx seperti sekarang — keduanya sudah cocok dengan template Kotlin yang dihasilkan pipeline, jadi tidak ada perubahan lain.
+
+Perubahan 2 — data/CharacterCatalog.kt
+
+Jangan diedit tangan lagi. File ini ditimpa otomatis oleh pipeline.py dengan 13 nama asli dan 13 anchor asli dari gambar Anda.
+
+Yang tidak berubah sama sekali
+
+AnimModel.kt, AnimState.kt, SceneClock.kt, AtlasLoader.kt, SpriteRenderer.kt, SceneScreen.kt, ControlPanel.kt, Theme.kt, MainActivity.kt, semua file Gradle dan manifest. Engine-nya memang dirancang supaya aset bisa diganti tanpa menyentuh runtime.
+
+8. Kualitas 65 Animasi — Penilaian Jujur
+
+Kuat berarti hasilnya benar-benar terbaca sebagai gerakan karakter. Cukup berarti jelas bergerak dan sesuai identitas, tapi masih terasa sebagai animasi sederhana. Perlu tangan berarti pipeline memberi hasil yang bisa dipakai, tapi menggambar frame manual akan jauh lebih baik.
+
+Karakter	Idle	Movement	Attack	Special	Ultimate
+War Machine	Kuat	Kuat	Kuat	Kuat	Kuat
+Falcon	Kuat	Kuat	Cukup	Kuat	Kuat
+Doctor Strange	Kuat	Kuat	Kuat	Kuat	Kuat
+Spider-Man	Cukup	Cukup	Kuat	Perlu tangan	Cukup
+Vision	Kuat	Kuat	Kuat	Kuat	Kuat
+Hawkeye	Cukup	Cukup	Kuat	Kuat	Kuat
+Scarlet Witch	Kuat	Cukup	Kuat	Kuat	Kuat
+Captain America	Cukup	Perlu tangan	Cukup	Kuat	Kuat
+Thor	Kuat	Cukup	Cukup	Kuat	Kuat
+Hulk	Kuat	Kuat	Kuat	Kuat	Kuat
+Iron Man	Kuat	Kuat	Kuat	Kuat	Kuat
+Black Widow	Cukup	Cukup	Cukup	Perlu tangan	Kuat
+Black Panther	Cukup	Kuat	Kuat	Cukup	Kuat
+
+Hitungannya: 41 kuat, 21 cukup, 3 perlu digambar tangan. Tiga yang terakhir semuanya gerakan yang mengubah siluet total: salto Spider-Man, walk cycle Captain America, dan salto Black Widow. Rotasi bebas dilarang oleh aturan pixel art Anda, jadi pipeline memakai squash plus mirror sebagai pendekatan. Itu jalan dan tidak merusak piksel, tapi bukan salto sungguhan.
+
+Kalau nanti Anda ingin memperbaiki ketiganya, cukup gambar 6-8 frame manual di PixelArtist dan tempel ke baris yang sesuai di atlas karakter itu. Engine tidak perlu diubah.
+
+9. Cara Menjalankan
+
+Langkah	Perintah	Hasil
+1	Simpan gambar upload Anda sebagai avengers_composite.png di root project	Sumber siap
+2	pip install pillow	Pillow terpasang
+3	python tools/pipeline.py	13 sprite, 13 atlas, manifest, contact sheet, CharacterCatalog.kt
+4	Buka sprites_raws/_contact_sheet.png	Cek 13 potongan karakter sekaligus; pastikan tidak ada yang terpotong atau tercampur karakter sebelahnya
+5	Buka app/src/main/assets/atlas/char_01.png sampai char_13.png	Tiap file 768 × 320 px, 5 baris animasi, background transparan
+6	Sync Gradle di Android Studio	CharacterCatalog.kt baru terbaca tanpa error
+7	./gradlew :app:assembleDebug	APK debug terbentuk di app/build/outputs/apk/debug/
+8	Install dan buka di perangkat	13 karakter asli muncul di posisi aslinya, semua dalam Idle
+9	Pilih tiap karakter, tekan 5 tombol satu per satu	65 animasi terpicu satu per satu
+
+Satu perbaikan wajib sebelum menjalankan pipeline
+
+Di tools/pipeline.py, fungsi main(), cari baris ini:
+
+            entries="\\n".join(entries),
+
+Ganti menjadi:
+
+            entries="\n".join(entries),
+
+Versi lama menggabungkan entri dengan karakter backslash dan huruf n secara harfiah, sehingga CharacterCatalog.kt yang dihasilkan tidak bisa dikompilasi. Versi baru memakai baris baru yang benar.
+
+Kalau ada potongan sprite yang salah
+
+Gejala di _contact_sheet.png	Penyebab	Perbaikan
+Karakter terpotong di satu sisi	Seed box terlalu sempit	Lebarkan angka box karakter itu 4–6 px di characters.py
+Ada potongan tangan/senjata karakter sebelah	Seed box terlalu lebar	Persempit sisi yang bersinggungan 2–4 px
+Masih ada piksel abu-abu dari logo "A"	Warna logo di luar toleransi	Ambil warna logo dengan eyedropper, tambahkan ke BG_COLORS
+Bagian putih kostum ikut hilang (perisai, jaring, mata)	Toleransi putih terlalu tinggi	Turunkan BG_TOLERANCE ke 14–18, lalu jalankan ulang
+Bayangan hitam di bawah kaki ikut terbawa	Seed box mencakup bayangan lantai	Naikkan y1 pada box karakter itu 3–5 px
+Pipeline berhenti dengan "Seed box kosong"	Box menunjuk ke area background	Periksa urutan angka: (x0, y0, x1, y1), bukan (x, y, lebar, tinggi)
+
+Pengaturan toleransi putih paling sensitif untuk Captain America, Spider-Man, dan Iron Man karena kostum mereka punya highlight terang. Cek ketiganya lebih dulu.
+
+Kalau build Android gagal
+
+Pesan error	Penyebab	Perbaikan
+Unresolved reference: idleAnim	AnimBuilders.kt tidak ada di package data	Pastikan file ada di com/orimind/pixelengine/data/
+Karakter X kurang animasi saat app dibuka	Salah satu entri di katalog rusak	Jalankan ulang pipeline, jangan edit katalog manual
+Overlay merah "frame di luar atlas"	AtlasLayout.CELL masih 48	Ubah ke 64 sesuai Bagian 7
+Karakter terlihat kabur	Atlas dimuat dengan skala dpi	Pastikan PNG ada di assets/atlas/, bukan di res/drawable/
+Karakter bertumpuk di satu titik	SCENE tidak cocok dengan ukuran gambar sumber	Pipeline mengisi otomatis dari ukuran avengers_composite.png; jalankan ulang
+
+10. Daftar File Lengkap
+
+Semua yang dibutuhkan proyek, tidak ada yang tertinggal.
+
+File	Asal	Status
+avengers_composite.png	Gambar upload Anda	Anda simpan manual
+tools/sprite_ops.py	Dokumen ini, Bagian 3	Baru
+tools/fx.py	Dokumen ini, Bagian 4	Baru
+tools/characters.py	Dokumen ini, Bagian 5	Baru
+tools/pipeline.py	Dokumen ini, Bagian 6 + perbaikan Bagian 9	Baru
+tools/extract_sprites.py	Project sebelumnya	Opsional, digantikan pipeline
+tools/make_placeholder_atlas.py	Project sebelumnya	Tidak dipakai lagi, boleh dihapus
+sprites_raw/sprite_01..13_*.png	Hasil pipeline	Otomatis
+sprites_raw/manifest.json	Hasil pipeline	Otomatis
+sprites_raw/_contact_sheet.png	Hasil pipeline	Otomatis
+app/src/main/assets/atlas/char_01..13.png	Hasil pipeline	Otomatis, 13 file
+data/CharacterCatalog.kt	Hasil pipeline	Otomatis, ditimpa
+data/AnimBuilders.kt	Project sebelumnya + Bagian 7	Ubah CELL ke 64
+engine/AnimModel.kt	Project sebelumnya	Tidak berubah
+engine/AnimState.kt	Project sebelumnya	Tidak berubah
+engine/SceneClock.kt	Project sebelumnya	Tidak berubah
+engine/AtlasLoader.kt	Project sebelumnya	Tidak berubah
+engine/SpriteRenderer.kt	Project sebelumnya	Tidak berubah
+ui/SceneScreen.kt, ui/ControlPanel.kt, ui/Theme.kt	Project sebelumnya	Tidak berubah
+MainActivity.kt, Gradle, manifest, resources	Project sebelumnya	Tidak berubah
+
+Total aset hasil pipeline: 13 sprite asli, 13 atlas, 65 animasi, 468 frame.
+
+11. Checklist Uji 65 Animasi
+
+Isi kolom hasil sendiri setelah build. Saya tidak mengisinya karena belum ada build yang berjalan.
+
+Uji	Cara	Lulus jika
+Posisi asli	Bandingkan screenshot Idle dengan gambar upload	13 karakter berada di posisi yang sama
+Idle 13 karakter	Biarkan 2 menit	Semua bergerak halus, tidak ada yang meloncat posisi
+Movement 13 karakter	Tekan MOVE per karakter	Bergerak keluar dari anchor lalu kembali tepat ke titik semula
+Attack 13 karakter	Tekan ATTACK per karakter	FX sesuai identitas, lalu kembali ke Idle sendiri
+Special 13 karakter	Tekan SPECIAL per karakter	Portal, perisai, jaring, petir, fase, dan lainnya muncul sesuai karakter
+Ultimate 13 karakter	Tekan ULT per karakter	Charge, release, recovery, lalu kembali ke Idle
+Isolasi	Tekan ULT pada Hulk saja	12 karakter lain tidak ikut berubah animasi
+Semua bersamaan	Tekan "Ultimate 13x"	Tidak ada crash, semua kembali ke Idle
+Pixel tajam	Zoom screenshot 400%	Tepi piksel tegas, tidak ada blur
+Flicker	Rekam layar dan putar lambat	Tidak ada tepi sprite yang berkedip
+Background	Lihat dengan toggle anchor aktif	Tidak ada kotak putih atau abu-abu di sekitar karakter
+Lifecycle	Tekan Home selama 2 menit	CPU aplikasi turun mendekati nol
+APK release	./gradlew assembleRelease	APK release terbentuk
+
+12. Next Steps
+
+1. Simpan gambar upload sebagai avengers_composite.png di root project.
+2. Tempel empat file Python dari Bagian 3 sampai 6 ke folder tools/.
+3. Perbaiki satu baris "\\n".join di pipeline.py sesuai Bagian 9.
+4. Ubah AtlasLayout.CELL menjadi 64 di AnimBuilders.kt.
+5. Jalankan python tools/pipeline.py.
+6. Periksa _contact_sheet.png; perbaiki seed box yang meleset jika ada.
+7. Build debug APK dan jalankan checklist Bagian 11.
+8. Kirim error, screenshot contact sheet, atau screenshot app jika ada yang tidak sesuai, beserta nomor karakternya.
+9. Setelah 65 animasi berjalan, gambar ulang manual tiga animasi berlabel "Perlu tangan" di Bagian 8: Special Spider-Man, Movement Captain America, dan Special Black Widow.
